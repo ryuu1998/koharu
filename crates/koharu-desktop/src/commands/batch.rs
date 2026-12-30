@@ -26,7 +26,7 @@ use super::{
     batch_archive::Chapter,
     batch_queue::{BatchEntry, Queue, WorkItem},
 };
-use crate::app::App;
+use crate::{app::App, library};
 
 /// What a chapter's pages go through before they're rendered.
 const STAGES: [Stage; 4] = [
@@ -155,7 +155,7 @@ struct Work {
 impl Work {
     fn open(path: &Path, target: String) -> Result<Self> {
         let version = version(path)?;
-        let chapter = Arc::new(Chapter::open(path)?);
+        let chapter = Arc::new(Chapter::open(path, library::preferred()?)?);
         let project = chapter.session.lock().project();
         let pages = project.pages().map(|page| page.id).collect();
         Ok(Self {
