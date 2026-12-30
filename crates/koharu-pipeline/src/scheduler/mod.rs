@@ -17,7 +17,7 @@ use parking_lot::RwLock;
 use petgraph::{Direction::Incoming, stable_graph::NodeIndex};
 use tokio::{
     runtime::Handle,
-    sync::{OwnedSemaphorePermit, Semaphore, mpsc},
+    sync::{OwnedSemaphorePermit, Semaphore, mpsc, oneshot},
     task::{self, JoinError, JoinSet},
     time::{self, Instant},
 };
@@ -37,6 +37,8 @@ use crate::{
 const AHEAD: usize = 3;
 /// The most pages one recognition call reads.
 const RECOGNIZE_PAGES: usize = 8;
+/// The most pages an independent run has a hosted model translate at once.
+const HOSTED_PAGES: usize = 6;
 /// How long a model no setting uses, one a run brought as Generative Fill's
 /// does, stays after a run last ended, as Ollama keeps a model five minutes
 /// after its last request, so filling again doesn't load it again.
@@ -44,8 +46,13 @@ const KEEP: Duration = Duration::from_secs(5 * 60);
 
 pub(crate) enum Command {
     Run(Run),
-    Stop,
+    /// Stops one run, or every run.
+    Stop(Option<RunId>),
+    Pause(RunId, oneshot::Sender<()>),
+    Resume(RunId),
     Unload,
+    /// Unload, unless a run is left.
+    UnloadIdle,
     /// The settings changed: unload what nothing uses now.
     Settle,
     Close(ProjectId),
@@ -140,6 +147,7 @@ impl Scheduler {
                 }
             }
             self.admit();
+            self.tell_paused();
         }
         // The pipeline is gone: what's running stops, and nothing is written.
         for run in &self.runs {
@@ -159,9 +167,13 @@ impl Scheduler {
                 outcome: Outcome::Done,
             }),
             Command::Run(run) => self.runs.push(run),
-            Command::Stop => {
+            Command::Stop(only) => {
                 // Each task's call waiting for the GPU is dropped unrun.
-                for run in std::mem::take(&mut self.runs) {
+                let stopped = self
+                    .runs
+                    .extract_if(.., |run| only.is_none_or(|only| only == run.id))
+                    .collect::<Vec<_>>();
+                for run in stopped {
                     run.cancel.cancel();
                     self.emit(Event::Ended {
                         run: run.id,
@@ -170,7 +182,18 @@ impl Scheduler {
                 }
                 self.rest();
             }
-            Command::Unload => self
+            Command::Pause(id, resting) => {
+                if let Some(run) = self.runs.iter_mut().find(|run| run.id == id) {
+                    run.paused.get_or_insert_default().push(resting);
+                }
+            }
+            Command::Resume(id) => {
+                if let Some(run) = self.runs.iter_mut().find(|run| run.id == id) {
+                    run.paused = None;
+                }
+            }
+            Command::UnloadIdle if !self.runs.is_empty() => {}
+            Command::Unload | Command::UnloadIdle => self
                 .gpu
                 .run(Turn::Upkeep, |models| models.retain(&HashSet::new())),
             Command::Settle => self.settle(),
@@ -250,6 +273,19 @@ impl Scheduler {
         }
     }
 
+    /// Tells who paused a run once nothing of it is running.
+    fn tell_paused(&mut self) {
+        for run in &mut self.runs {
+            if run.running(|_| true) == 0
+                && let Some(waiting) = &mut run.paused
+            {
+                for resting in waiting.drain(..) {
+                    let _ = resting.send(());
+                }
+            }
+        }
+    }
+
     /// A run ended: the models no setting uses leave `KEEP` from now, and
     /// libtorch's cache now, if no run is left.
     fn rest(&mut self) {
@@ -270,18 +306,22 @@ impl Scheduler {
             .run(Turn::Upkeep, move |models| models.retain(&wanted));
     }
 
-    /// The ready jobs not yet started. A project's translation isn't ready
-    /// while another holds its conversation.
+    /// The ready jobs not yet started, of runs that aren't paused. A project's
+    /// translation isn't ready while another holds its conversation, nor an
+    /// independent run's while `HOSTED_PAGES` are out.
     fn ready(&self) -> Vec<Candidate> {
         self.runs
             .iter()
             .enumerate()
+            .filter(|(_, run)| run.paused.is_none())
             .flat_map(|(at, run)| {
+                let busy = match run.independent {
+                    true => run.running(|job| job.stage == Stage::Translate) >= HOSTED_PAGES,
+                    false => self.conversations.busy(run.project),
+                };
                 run.graph.externals(Incoming).filter_map(move |job| {
                     let node = &run.graph[job];
-                    let held =
-                        node.stage == Stage::Translate && self.conversations.busy(run.project);
-                    if node.running || held {
+                    if node.running || (busy && node.stage == Stage::Translate) {
                         return None;
                     }
                     Some(Candidate {
@@ -366,6 +406,9 @@ impl Scheduler {
             config: Arc::clone(&run.config),
             area: run.area.clone(),
             conversation: (first.stage == Stage::Translate).then(|| {
+                if run.independent {
+                    return Conversations::alone();
+                }
                 self.conversations
                     .lock(run.project)
                     .expect("a translation is ready only while its conversation is free")
@@ -397,7 +440,83 @@ impl Scheduler {
 
 #[cfg(test)]
 mod tests {
+    use koharu_scene::{Edit, Meta, Session};
+    use serde_json::json;
+
     use super::*;
+
+    /// An independent run translating `pages` blank pages, which nothing
+    /// admits, in a folder removed with it.
+    fn translating(pages: usize) -> anyhow::Result<(tempfile::TempDir, Scheduler)> {
+        let dir = tempfile::tempdir()?;
+        let mut session = Session::create(dir.path().join("test.khr"), Meta::default())?;
+        session.apply(Edit {
+            label: "test".to_owned(),
+            ops: (0..pages)
+                .map(|index| {
+                    serde_json::from_value(json!({
+                        "op": "add_page", "index": index, "size": {"width": 100, "height": 100},
+                    }))
+                })
+                .collect::<Result<_, _>>()?,
+        })?;
+        let project = session.project();
+        let stages = [Stage::Translate].into();
+        let run = Run::new(
+            RunId(0),
+            Arc::new(parking_lot::Mutex::new(session)),
+            project.id(),
+            PipelineConfig::default(),
+            Plan::new(&project, &crate::Target::Project, &stages)?,
+            &stages,
+            true,
+        );
+        let scheduler = Scheduler {
+            commands: mpsc::unbounded_channel().1,
+            events: Events::new(),
+            gpu: Gpu::spawn(Handle::current()),
+            config: Arc::default(),
+            runs: vec![run],
+            ahead: Arc::new(Semaphore::new(AHEAD)),
+            tasks: JoinSet::new(),
+            running: HashMap::new(),
+            conversations: Conversations::default(),
+            idle: None,
+        };
+        Ok((dir, scheduler))
+    }
+
+    #[tokio::test]
+    async fn an_independent_run_translates_six_pages_at_once() -> anyhow::Result<()> {
+        let (_dir, mut scheduler) = translating(8)?;
+        assert_eq!(scheduler.ready().len(), 8);
+        let jobs: Vec<_> = scheduler.runs[0].graph.node_indices().collect();
+        for &job in &jobs[..6] {
+            scheduler.runs[0].graph[job].running = true;
+        }
+        assert!(scheduler.ready().is_empty());
+        scheduler.runs[0].graph.remove_node(jobs[0]);
+        assert_eq!(scheduler.ready().len(), 2);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_paused_run_answers_once_what_it_started_is_done() -> anyhow::Result<()> {
+        let (_dir, mut scheduler) = translating(2)?;
+        let job = scheduler.runs[0].graph.node_indices().next().expect("a job");
+        scheduler.runs[0].graph[job].running = true;
+        let (sender, mut resting) = oneshot::channel();
+        scheduler.handle(Command::Pause(RunId(0), sender));
+        scheduler.tell_paused();
+        assert!(scheduler.ready().is_empty());
+        assert!(resting.try_recv().is_err());
+        scheduler.runs[0].graph.remove_node(job);
+        scheduler.tell_paused();
+        resting.await?;
+        scheduler.handle(Command::Resume(RunId(0)));
+        assert_eq!(scheduler.ready().len(), 1);
+        Ok(())
+    }
 
     #[test]
     fn interactive_runs_go_first_then_the_oldest_page_in_stage_order() {

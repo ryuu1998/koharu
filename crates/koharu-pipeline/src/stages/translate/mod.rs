@@ -128,10 +128,13 @@ pub(crate) async fn translate(
         page(&read, vision, &target)
     })
     .await??;
-    let Some(page) = page else {
+    let Some(mut page) = page else {
         return Ok(());
     };
     let conversation = &mut *conversation;
+    if conversation.alone {
+        page.history.clear();
+    }
     let model = match key(Stage::Translate, config) {
         // A local model loads on the GPU thread, which only hands it over:
         // its engine runs on a thread of its own, so the turn waits off the

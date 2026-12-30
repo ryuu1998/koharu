@@ -161,6 +161,7 @@ pub fn run(context: tauri::Context<CefRuntime>, files: Vec<PathBuf>) -> Result<(
         .plugin(koharu_sentry::plugin())
         .on_web_content_process_terminate(koharu_sentry::web_content_process_terminated)
         .manage(app)
+        .manage(commands::batch::BatchState::default())
         .invoke_handler(commands::handler())
         .setup(move |tauri| {
             tauri.manage(gallery::client(tauri.handle().clone())?);
@@ -183,6 +184,7 @@ pub fn run(context: tauri::Context<CefRuntime>, files: Vec<PathBuf>) -> Result<(
                     let app = tauri.state::<Arc<App>>();
                     app.pets.leave();
                     app.let_go_of_clipboard();
+                    tauri.state::<commands::batch::BatchState>().clear();
                 }
                 _ => {}
             }

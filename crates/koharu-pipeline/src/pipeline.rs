@@ -8,12 +8,13 @@ use std::{
 
 use koharu_scene::{ProjectId, Session};
 use parking_lot::{Mutex, RwLock};
-use tokio::sync::{broadcast, mpsc};
+use tokio::sync::{broadcast, mpsc, oneshot};
 
 use crate::{
-    Error, Event, PipelineConfig, Request, Result, RunId,
+    Error, Event, PipelineConfig, Request, Result, RunId, Stage,
     event::Events,
     scheduler::{Command, Plan, Run, Scheduler},
+    stages,
 };
 
 /// Runs Koharu's models for the app, its canvas, and the agent alike: a
@@ -72,7 +73,16 @@ impl Pipeline {
             run: id,
             steps: plan.pages() * request.stages.len(),
         });
-        let run = Run::new(id, session, project.id(), config, plan, &request.stages);
+        let independent = request.independent && stages::key(Stage::Translate, &config).is_none();
+        let run = Run::new(
+            id,
+            session,
+            project.id(),
+            config,
+            plan,
+            &request.stages,
+            independent,
+        );
         self.send(Command::Run(run));
         Ok(id)
     }
@@ -99,13 +109,37 @@ impl Pipeline {
     /// nothing more is written; a model call on the GPU finishes, but a
     /// local translation stops at its next token.
     pub fn stop(&self) {
-        self.send(Command::Stop);
+        self.send(Command::Stop(None));
+    }
+
+    /// Stops `run` as `stop` does, and leaves the others.
+    pub fn stop_run(&self, run: RunId) {
+        self.send(Command::Stop(Some(run)));
+    }
+
+    /// Has `run` start nothing more until it's resumed. The answer comes once
+    /// what it already started is written, or its channel closes when the run
+    /// ends or resumes first.
+    pub fn pause(&self, run: RunId) -> oneshot::Receiver<()> {
+        let (sender, receiver) = oneshot::channel();
+        self.send(Command::Pause(run, sender));
+        receiver
+    }
+
+    /// Lets a paused `run` go on.
+    pub fn resume(&self, run: RunId) {
+        self.send(Command::Resume(run));
     }
 
     /// Unloads every model once the GPU's current work ends, as ComfyUI's
     /// Unload Models does.
     pub fn unload(&self) {
         self.send(Command::Unload);
+    }
+
+    /// Unloads every model unless a run still needs one.
+    pub fn unload_idle(&self) {
+        self.send(Command::UnloadIdle);
     }
 
     /// Forgets the translation conversation of a project that closed.
@@ -129,7 +163,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::{Event, Outcome, Stage, Target};
+    use crate::{Event, Outcome, Target};
 
     /// A project of one blank page, with no scan, so detection loads no
     /// model, in a folder removed with it.
@@ -153,6 +187,7 @@ mod tests {
         let request = Request {
             target: Target::Project,
             stages: BTreeSet::from([Stage::Detect]),
+            independent: false,
             config: None,
         };
         let run = pipeline.run(session, request).expect("the run starts");
