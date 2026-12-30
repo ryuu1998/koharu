@@ -5,6 +5,8 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { commands, type ReaderSession } from '@koharu/ipc/protocol'
 
 const DECODED_BUDGET = 96 * 1024 * 1024
+/** Pages loaded past the visible ones. */
+const AHEAD = 3
 
 export function useReaderImages(session: ReaderSession, page: number, visiblePages = 1) {
   const cache = useRef(new Map<number, string>())
@@ -70,9 +72,10 @@ export function useReaderImages(session: ReaderSession, page: number, visiblePag
     const required = Array.from({ length: visiblePages }, (_, offset) => page + offset).filter(
       (index) => index < session.pages.length,
     )
-    const candidates = [...new Set([...required, page + 1, page - 1])]
-      .filter((index) => index >= 0 && index < session.pages.length)
-      .slice(0, 3)
+    const ahead = Array.from({ length: AHEAD }, (_, offset) => page + visiblePages + offset)
+    const candidates = [...required, ...ahead, page - 1].filter(
+      (index) => index >= 0 && index < session.pages.length,
+    )
     for (const [index, url] of urls) {
       if (!candidates.includes(index)) {
         URL.revokeObjectURL(url)
@@ -101,7 +104,7 @@ export function useReaderImages(session: ReaderSession, page: number, visiblePag
             requestGeneration !== generation.current ||
             active.session !== session.id ||
             index < active.page - 1 ||
-            index > active.page + Math.max(1, active.visiblePages - 1)
+            index >= active.page + active.visiblePages + AHEAD
           )
             return
           const url = URL.createObjectURL(new Blob([bytes], { type: session.pages[index].mime }))

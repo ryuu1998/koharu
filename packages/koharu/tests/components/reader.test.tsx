@@ -2,6 +2,7 @@ import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@te
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { LibraryPage } from '@/components/reader/LibraryPage'
+import { ReaderCover } from '@/components/reader/ReaderCover'
 import { ReaderView } from '@/components/reader/ReaderView'
 import { useReaderImages } from '@/components/reader/useReaderImages'
 import { useReaderStore } from '@/lib/reader'
@@ -15,7 +16,7 @@ const book: ReaderBook = {
   pages: 3,
   size: 1024,
   added_at: 100,
-  thumbnail: null,
+  cover: null,
   error: null,
   progress: null,
 }
@@ -51,6 +52,7 @@ beforeEach(() => {
     page: 0,
     offset: 0,
     busy: false,
+    opening: false,
     error: null,
     settings: { layout: 'single', direction: 'rtl', fit: 'page', zoom: 1 },
   })
@@ -115,12 +117,14 @@ describe('reader image lifetime', () => {
     await waitFor(() => expect(Object.keys(result.current.images)).toEqual(['0']))
     expect(vi.mocked(commands.getReaderPage).mock.calls.map((call) => call[1])).toEqual([0])
     act(() => result.current.recordDimensions(0, 800, 1200))
-    await waitFor(() => expect(Object.keys(result.current.images)).toEqual(['0', '1']))
+    await waitFor(() => expect(Object.keys(result.current.images)).toEqual(['0', '1', '2', '3']))
     rerender({ page: 10 })
     await waitFor(() => expect(Object.keys(result.current.images)).toEqual(['10']))
     act(() => result.current.recordDimensions(10, 8000, 8000))
-    expect(vi.mocked(commands.getReaderPage).mock.calls.map((call) => call[1])).toEqual([0, 1, 10])
-    expect(URL.revokeObjectURL).toHaveBeenCalledTimes(2)
+    expect(vi.mocked(commands.getReaderPage).mock.calls.map((call) => call[1])).toEqual([
+      0, 1, 2, 3, 10,
+    ])
+    expect(URL.revokeObjectURL).toHaveBeenCalledTimes(4)
   })
 })
 
@@ -206,6 +210,31 @@ describe('reader controls', () => {
     await waitFor(() => expect(viewport.scrollTop).toBeCloseTo(expected()))
     expect(viewport.scrollTop).toBeGreaterThan(previousTop)
     expect(useReaderStore.getState()).toMatchObject({ page: 1, offset: 0.25 })
+  })
+
+  it('loads a cover once, as its card nears the view', async () => {
+    let near = () => {}
+    vi.stubGlobal(
+      'IntersectionObserver',
+      class {
+        constructor(callback: (entries: { isIntersecting: boolean }[]) => void) {
+          near = () => callback([{ isIntersecting: true }])
+        }
+        observe() {}
+        disconnect() {}
+      },
+    )
+    const get = vi.spyOn(commands, 'getReaderCover').mockResolvedValue(new ArrayBuffer(1))
+    const covered = { ...book, cover: 'chapter-1.webp' }
+    const { container, unmount } = render(<ReaderCover book={covered} />)
+    expect(get).not.toHaveBeenCalled()
+    act(near)
+    await waitFor(() => expect(container.querySelector('img')).toBeInTheDocument())
+    unmount()
+    const again = render(<ReaderCover book={covered} />)
+    expect(again.container.querySelector('img')).toBeInTheDocument()
+    expect(get).toHaveBeenCalledOnce()
+    vi.unstubAllGlobals()
   })
 
   it('returns to the same library scroll position after reading a chapter', async () => {

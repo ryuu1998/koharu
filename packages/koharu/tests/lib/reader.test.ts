@@ -31,7 +31,7 @@ function book(id: string, change: Partial<ReaderBook> = {}): ReaderBook {
     pages: 3,
     size: 1024,
     added_at: 100,
-    thumbnail: null,
+    cover: null,
     error: null,
     progress: null,
     ...change,
@@ -82,8 +82,10 @@ beforeEach(async () => {
     page: 0,
     offset: 0,
     busy: false,
+    opening: false,
     error: null,
   })
+  vi.spyOn(commands, 'refreshReaderLibrary').mockImplementation(async () => library())
   vi.spyOn(commands, 'closeReaderBook').mockResolvedValue(null)
   vi.spyOn(commands, 'saveReaderProgress').mockResolvedValue(null)
   vi.spyOn(commands, 'saveReaderSettings').mockImplementation(async (value) => value)
@@ -115,6 +117,7 @@ describe('reader library and session ownership', () => {
     const saved = library({ folders: ['C:/Reader'] })
     vi.spyOn(commands, 'browseReaderFolder').mockResolvedValue(saved)
     const get = vi.spyOn(commands, 'getReaderLibrary').mockResolvedValue(saved)
+    vi.mocked(commands.refreshReaderLibrary).mockResolvedValue(saved)
     await addReaderFolder()
     expect(useReaderStore.getState().library?.folders).toEqual(['C:/Reader'])
     useReaderStore.setState({ library: null })
@@ -150,6 +153,22 @@ describe('reader library and session ownership', () => {
     expect(useReaderStore.getState().library).toBe(newest)
   })
 
+  it('shows the saved library while its folders are scanned and keeps progress made meanwhile', async () => {
+    const scan = deferred<ReaderLibrary>()
+    vi.spyOn(commands, 'getReaderLibrary').mockResolvedValue(library({ books: [first] }))
+    vi.mocked(commands.refreshReaderLibrary).mockReturnValue(scan.promise)
+    vi.spyOn(commands, 'openReaderBook').mockResolvedValue(session('reading'))
+    const loading = loadReaderLibrary()
+    await vi.waitFor(() => expect(useReaderStore.getState().library?.books).toHaveLength(1))
+    await openReaderBook(first)
+    setReaderPage(2)
+    await closeReaderBook()
+    scan.resolve(library())
+    await loading
+    const { books } = useReaderStore.getState().library!
+    expect(books.map((entry) => entry.progress?.page)).toEqual([2, undefined])
+  })
+
   it('closes a session that arrives after the reader was closed', async () => {
     const pending = deferred<ReaderSession>()
     vi.spyOn(commands, 'openReaderBook').mockReturnValue(pending.promise)
@@ -159,7 +178,7 @@ describe('reader library and session ownership', () => {
     pending.resolve(session('closed-before-open'))
     await Promise.all([opening, closing])
     expect(commands.closeReaderBook).toHaveBeenCalledWith('closed-before-open')
-    expect(useReaderStore.getState()).toMatchObject({ session: null, book: null, busy: false })
+    expect(useReaderStore.getState()).toMatchObject({ session: null, book: null, opening: false })
   })
 
   it('keeps the new chapter visible when an earlier open request completes late', async () => {

@@ -41,7 +41,9 @@ interface ReaderState {
   book: ReaderBook | null
   page: number
   offset: number
+  /** Whether the library is being read or scanned. */
   busy: boolean
+  opening: boolean
   error: string | null
 }
 
@@ -53,6 +55,7 @@ export const useReaderStore = create<ReaderState>(() => ({
   page: 0,
   offset: 0,
   busy: false,
+  opening: false,
   error: null,
 }))
 
@@ -62,36 +65,60 @@ let settingsGeneration = 0
 let settingsQueue: Promise<unknown> = Promise.resolve()
 let progressQueue: Promise<unknown> = Promise.resolve()
 let sessionQueue: Promise<unknown> = Promise.resolve()
+let pendingSave: ReturnType<typeof setTimeout> | undefined
 
 function report(error: unknown) {
   useReaderStore.setState({ error: error instanceof Error ? error.message : String(error) })
 }
 
+/** `next` with the progress here, which is saved after it shows, so a scan can answer with older
+ * progress. */
+function current(next: ReaderLibrary) {
+  const { library } = useReaderStore.getState()
+  if (!library) return next
+  const progress = new Map(library.books.map((book) => [book.id, book.progress]))
+  return {
+    ...next,
+    books: next.books.map((book) => ({
+      ...book,
+      progress: progress.get(book.id) ?? book.progress,
+    })),
+  }
+}
+
+/** Whether the request's answer is the one shown. */
 async function receiveLibrary(request: () => Promise<ReaderLibrary | null>) {
   const generation = ++libraryGeneration
   const settingsVersion = settingsGeneration
   useReaderStore.setState({ busy: true, error: null })
   try {
     const library = await request()
-    if (generation !== libraryGeneration) return
+    if (generation !== libraryGeneration) return false
     useReaderStore.setState({
       busy: false,
       ...(library
         ? {
-            library,
-            ...(settingsVersion === settingsGeneration ? { settings: library.settings } : {}),
+            library: current(library),
+            ...(!useReaderStore.getState().library && settingsVersion === settingsGeneration
+              ? { settings: library.settings }
+              : {}),
           }
         : {}),
     })
+    return true
   } catch (error) {
     if (generation === libraryGeneration) {
       useReaderStore.setState({ busy: false })
       report(error)
     }
+    return false
   }
 }
 
-export const loadReaderLibrary = () => receiveLibrary(commands.getReaderLibrary)
+/** Shows the library as last saved, then scans its folders. */
+export async function loadReaderLibrary() {
+  if (await receiveLibrary(commands.getReaderLibrary)) await refreshReaderLibrary()
+}
 export const addReaderFolder = () => receiveLibrary(commands.browseReaderFolder)
 export const refreshReaderLibrary = () => receiveLibrary(commands.refreshReaderLibrary)
 
@@ -99,7 +126,7 @@ export async function openReaderBook(book: ReaderBook) {
   const generation = ++sessionGeneration
   const previous = useReaderStore.getState().session
   const savedProgress = saveReaderPosition()
-  useReaderStore.setState({ busy: true, error: null, session: null, book: null })
+  useReaderStore.setState({ opening: true, error: null, session: null, book: null })
   const pending = sessionQueue
     .catch(() => undefined)
     .then(async () => {
@@ -118,12 +145,12 @@ export async function openReaderBook(book: ReaderBook) {
         book: currentBook,
         page: session.page,
         offset: currentBook.progress?.offset ?? 0,
-        busy: false,
+        opening: false,
       })
     })
   sessionQueue = pending.catch((error: unknown) => {
     if (generation === sessionGeneration) {
-      useReaderStore.setState({ busy: false })
+      useReaderStore.setState({ opening: false })
       report(error)
     }
   })
@@ -134,7 +161,7 @@ export async function closeReaderBook() {
   ++sessionGeneration
   const { session } = useReaderStore.getState()
   const savedProgress = saveReaderPosition()
-  useReaderStore.setState({ session: null, book: null, busy: false })
+  useReaderStore.setState({ session: null, book: null, opening: false })
   sessionQueue = sessionQueue
     .catch(() => undefined)
     .then(async () => {
@@ -154,7 +181,14 @@ export function setReaderPage(page: number, offset = 0) {
   })
 }
 
+/** Saves the position once the reader rests on it; closing the book saves it at once. */
+export function saveReaderPositionSoon() {
+  clearTimeout(pendingSave)
+  pendingSave = setTimeout(() => void saveReaderPosition(), 1000)
+}
+
 export function saveReaderPosition(finished?: boolean) {
+  clearTimeout(pendingSave)
   const { book, page, offset, library } = useReaderStore.getState()
   if (!book) return progressQueue
   const progress = { page, offset, finished: finished ?? book.progress?.finished ?? false }

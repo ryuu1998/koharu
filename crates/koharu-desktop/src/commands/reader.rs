@@ -1,5 +1,5 @@
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, HashMap, HashSet},
     fs::{self, File},
     io::{Cursor, Read, Write},
     path::{Path, PathBuf},
@@ -11,9 +11,9 @@ use std::{
 };
 
 use anyhow::{Context as _, Result, bail, ensure};
-use base64::{Engine as _, engine::general_purpose::STANDARD};
 use image::ImageFormat;
 use parking_lot::Mutex;
+use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use tauri::{State, Window};
@@ -26,7 +26,6 @@ const MAX_CATALOG_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_PAGE_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_PAGE_PIXELS: u64 = 64 * 1024 * 1024;
 const MAX_ARCHIVE_ENTRIES: usize = 50_000;
-const MAX_COVER_CACHE_BYTES: usize = 32 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, Type)]
 #[serde(rename_all = "snake_case")]
@@ -103,7 +102,8 @@ pub struct ReaderBook {
     #[specta(type = f64)]
     pub size: u64,
     pub added_at: f64,
-    pub thumbnail: Option<String>,
+    /// Names the cover `get_reader_cover` answers, anew when the file changes.
+    pub cover: Option<String>,
     pub error: Option<String>,
     pub progress: Option<ReaderProgress>,
 }
@@ -171,6 +171,17 @@ struct CatalogBook {
     progress: Option<ReaderProgress>,
 }
 
+impl CatalogBook {
+    fn cover(&self) -> Option<String> {
+        let version = self.version.as_ref()?;
+        let (seconds, nanos) = version.modified.unwrap_or_default();
+        Some(format!(
+            "{}-{}-{seconds}-{nanos}.webp",
+            self.id, version.size
+        ))
+    }
+}
+
 #[derive(Clone, Default, Deserialize, Serialize)]
 struct Catalog {
     folders: Vec<PathBuf>,
@@ -226,24 +237,22 @@ impl OpenBook {
     }
 }
 
-struct Cover {
-    version: FileVersion,
-    data: String,
-}
-
 struct LibraryState {
     path: PathBuf,
     load_error: Option<String>,
     catalog: Catalog,
     errors: BTreeMap<String, String>,
     folder_errors: Vec<ReaderFolderError>,
-    covers: BTreeMap<String, Cover>,
     session: Option<Arc<OpenBook>>,
 }
 
+#[derive(Clone)]
 pub(crate) struct ReaderState {
     inner: Arc<Mutex<LibraryState>>,
+    /// Held through a scan, which leaves `inner` free so reading goes on.
+    scan: Arc<Mutex<()>>,
     reads: Arc<tokio::sync::Semaphore>,
+    covers: Arc<tokio::sync::Semaphore>,
 }
 
 impl ReaderState {
@@ -254,20 +263,30 @@ impl ReaderState {
             .join("reader-library.json");
         match Self::at(path.clone()) {
             Ok(state) => Ok(state),
-            Err(error) => Ok(Self {
-                reads: Arc::new(tokio::sync::Semaphore::new(2)),
-                inner: Arc::new(Mutex::new(LibraryState {
-                    path,
-                    load_error: Some(format!(
-                        "Saved reader library could not be opened: {error:#}. The file was preserved."
-                    )),
-                    catalog: Catalog::default(),
-                    errors: BTreeMap::new(),
-                    folder_errors: Vec::new(),
-                    covers: BTreeMap::new(),
-                    session: None,
-                })),
-            }),
+            Err(error) => Ok(Self::with(
+                path,
+                Catalog::default(),
+                Some(format!(
+                    "Saved reader library could not be opened: {error:#}. The file was preserved."
+                )),
+            )),
+        }
+    }
+
+    fn with(path: PathBuf, catalog: Catalog, load_error: Option<String>) -> Self {
+        let cores = std::thread::available_parallelism().map_or(4, usize::from);
+        Self {
+            scan: Arc::default(),
+            reads: Arc::new(tokio::sync::Semaphore::new(2)),
+            covers: Arc::new(tokio::sync::Semaphore::new(cores)),
+            inner: Arc::new(Mutex::new(LibraryState {
+                path,
+                load_error,
+                catalog,
+                errors: BTreeMap::new(),
+                folder_errors: Vec::new(),
+                session: None,
+            })),
         }
     }
 
@@ -286,26 +305,229 @@ impl ReaderState {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Catalog::default(),
             Err(error) => return Err(error.into()),
         };
-        Ok(Self {
-            reads: Arc::new(tokio::sync::Semaphore::new(2)),
-            inner: Arc::new(Mutex::new(LibraryState {
-                path,
-                load_error: None,
-                catalog,
-                errors: BTreeMap::new(),
-                folder_errors: Vec::new(),
-                covers: BTreeMap::new(),
-                session: None,
-            })),
-        })
+        Ok(Self::with(path, catalog, None))
+    }
+
+    /// Scans the folders for new, changed, and missing chapters.
+    fn refresh(&self, folder: Option<PathBuf>) -> Result<ReaderLibrary> {
+        let _scan = self.scan.lock();
+        let known = {
+            let state = self.inner.lock();
+            state.loaded()?;
+            state.catalog.clone()
+        };
+        let mut folders = known.folders;
+        if let Some(folder) = folder {
+            let folder =
+                fs::canonicalize(folder).context("could not access the selected folder")?;
+            ensure!(folder.is_dir(), "select a folder containing CBZ chapters");
+            if !folders.contains(&folder) {
+                folders.push(folder);
+            }
+        }
+        let mut folder_errors = Vec::new();
+        let mut found = Vec::new();
+        for folder in &folders {
+            let entries = match fs::read_dir(folder) {
+                Ok(entries) => entries,
+                Err(error) => {
+                    folder_errors.push(ReaderFolderError {
+                        path: display_path(folder),
+                        error: format!("Folder unavailable: {error}"),
+                    });
+                    continue;
+                }
+            };
+            for entry in entries {
+                match entry {
+                    // The folder is canonical, so its files' paths are too.
+                    Ok(entry) => {
+                        let path = entry.path();
+                        if entry.file_type().is_ok_and(|kind| kind.is_file())
+                            && path
+                                .extension()
+                                .is_some_and(|extension| extension.eq_ignore_ascii_case("cbz"))
+                        {
+                            found.push((folder, path));
+                        }
+                    }
+                    Err(error) => folder_errors.push(ReaderFolderError {
+                        path: display_path(folder),
+                        error: format!("Could not scan a folder entry: {error}"),
+                    }),
+                }
+            }
+        }
+        alphanumeric_sort::sort_slice_by_path_key(&mut found, |(_, path)| path.as_path());
+        let books: HashMap<&Path, &CatalogBook> = known
+            .books
+            .iter()
+            .map(|book| (book.path.as_path(), book))
+            .collect();
+        let scanned: Vec<Result<(FileVersion, usize)>> = found
+            .par_iter()
+            .map(|(_, path)| {
+                let file = File::open(path)?;
+                let version = FileVersion::of(&file)?;
+                if let Some(book) = books.get(path.as_path())
+                    && book.version.as_ref() == Some(&version)
+                {
+                    return Ok((version, book.pages));
+                }
+                let pages = index_pages(&mut zip::ZipArchive::new(file)?)?;
+                Ok((version, pages.len()))
+            })
+            .collect();
+
+        let mut state = self.inner.lock();
+        // Read again: progress and settings may have been saved meanwhile.
+        let mut catalog = state.catalog.clone();
+        let mut places: HashMap<PathBuf, usize> = catalog
+            .books
+            .iter()
+            .enumerate()
+            .map(|(index, book)| (book.path.clone(), index))
+            .collect();
+        let mut errors = BTreeMap::new();
+        let mut present = HashSet::new();
+        for ((folder, path), result) in found.iter().zip(scanned) {
+            let index = *places.entry(path.clone()).or_insert_with(|| {
+                catalog.books.push(CatalogBook {
+                    id: Uuid::new_v4().to_string(),
+                    path: path.clone(),
+                    name: path
+                        .file_stem()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .into_owned(),
+                    folder: folder.to_path_buf(),
+                    pages: 0,
+                    size: 0,
+                    added_at: SystemTime::now()
+                        .duration_since(UNIX_EPOCH)
+                        .unwrap_or_default()
+                        .as_secs_f64()
+                        * 1000.0,
+                    version: None,
+                    progress: None,
+                });
+                catalog.books.len() - 1
+            });
+            let book = &mut catalog.books[index];
+            present.insert(book.id.clone());
+            match result {
+                Ok((version, pages)) => {
+                    book.size = version.size;
+                    book.pages = pages;
+                    book.version = Some(version);
+                    if let Some(progress) = &mut book.progress {
+                        progress.page = progress.page.min(pages - 1);
+                    }
+                }
+                Err(error) => {
+                    errors.insert(book.id.clone(), format!("{error:#}"));
+                }
+            }
+        }
+        for book in &catalog.books {
+            if !present.contains(&book.id) {
+                errors.insert(
+                    book.id.clone(),
+                    "Chapter unavailable. Reconnect its folder or restore the file, then refresh."
+                        .to_owned(),
+                );
+            }
+        }
+        catalog.folders = folders;
+        state.persist(&catalog)?;
+        state.catalog = catalog;
+        state.errors = errors;
+        state.folder_errors = folder_errors;
+        state.prune_covers();
+        Ok(state.library())
+    }
+
+    /// A chapter's cover as WebP, kept on disk until its file changes.
+    fn cover(&self, book: &str) -> Result<Vec<u8>> {
+        let (path, version, cover) = {
+            let state = self.inner.lock();
+            let book = state
+                .catalog
+                .books
+                .iter()
+                .find(|entry| entry.id == book)
+                .context("chapter is not registered in the library")?;
+            let name = book.cover().context("chapter has not been scanned")?;
+            (
+                book.path.clone(),
+                book.version.clone(),
+                state.covers().join(name),
+            )
+        };
+        if let Ok(bytes) = fs::read(&cover) {
+            return Ok(bytes);
+        }
+        let file = File::open(&path)?;
+        ensure!(
+            Some(FileVersion::of(&file)?) == version,
+            "chapter changed on disk; refresh the library"
+        );
+        let mut archive = zip::ZipArchive::new(file)?;
+        let pages = index_pages(&mut archive)?;
+        let image = decode_cover(read_entry(&mut archive, &pages[0])?)?
+            .thumbnail(288, 384)
+            .to_rgba8();
+        let bytes = webp::Encoder::from_rgba(image.as_raw(), image.width(), image.height())
+            .encode(82.0)
+            .to_vec();
+        if let Err(error) = keep_cover(&cover, &bytes) {
+            tracing::warn!("a cover couldn't be kept: {error:#}");
+        }
+        Ok(bytes)
     }
 }
 
+fn keep_cover(path: &Path, bytes: &[u8]) -> Result<()> {
+    let folder = path.parent().context("a cover has no folder")?;
+    fs::create_dir_all(folder)?;
+    let mut temporary = tempfile::NamedTempFile::new_in(folder)?;
+    temporary.write_all(bytes)?;
+    temporary.persist(path)?;
+    Ok(())
+}
+
 impl LibraryState {
-    fn persist(&self, catalog: &Catalog) -> Result<()> {
+    /// Fails when the saved library couldn't be read, so nothing replaces it.
+    fn loaded(&self) -> Result<()> {
         if let Some(error) = &self.load_error {
             bail!("{error}");
         }
+        Ok(())
+    }
+
+    fn covers(&self) -> PathBuf {
+        self.path.with_file_name("reader-covers")
+    }
+
+    /// Removes the covers of files that changed.
+    fn prune_covers(&self) {
+        let current: HashSet<_> = self
+            .catalog
+            .books
+            .iter()
+            .filter_map(CatalogBook::cover)
+            .collect();
+        for entry in fs::read_dir(self.covers()).into_iter().flatten().flatten() {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            if name.ends_with(".webp") && !current.contains(name.as_ref()) {
+                let _ = fs::remove_file(entry.path());
+            }
+        }
+    }
+
+    fn persist(&self, catalog: &Catalog) -> Result<()> {
+        self.loaded()?;
         let parent = self
             .path
             .parent()
@@ -345,164 +567,12 @@ impl LibraryState {
                     pages: book.pages,
                     size: book.size,
                     added_at: book.added_at,
-                    thumbnail: self.covers.get(&book.id).map(|cover| cover.data.clone()),
+                    cover: book.cover(),
                     error: self.errors.get(&book.id).cloned(),
                     progress: book.progress.clone(),
                 })
                 .collect(),
         }
-    }
-
-    fn refresh(&mut self, folder: Option<PathBuf>) -> Result<ReaderLibrary> {
-        if let Some(error) = &self.load_error {
-            bail!("{error}");
-        }
-        let mut catalog = self.catalog.clone();
-        if let Some(folder) = folder {
-            let folder =
-                fs::canonicalize(folder).context("could not access the selected folder")?;
-            ensure!(folder.is_dir(), "select a folder containing CBZ chapters");
-            if !catalog.folders.contains(&folder) {
-                catalog.folders.push(folder);
-            }
-        }
-        let mut paths = BTreeSet::new();
-        let mut folder_errors = Vec::new();
-        let mut owners = BTreeMap::new();
-        for folder in &catalog.folders {
-            let entries = match fs::read_dir(folder) {
-                Ok(entries) => entries,
-                Err(error) => {
-                    folder_errors.push(ReaderFolderError {
-                        path: display_path(folder),
-                        error: format!("Folder unavailable: {error}"),
-                    });
-                    continue;
-                }
-            };
-            for entry in entries {
-                match entry {
-                    Ok(entry)
-                        if entry.file_type().is_ok_and(|kind| kind.is_file())
-                            && entry
-                                .path()
-                                .extension()
-                                .is_some_and(|extension| extension.eq_ignore_ascii_case("cbz")) =>
-                    {
-                        match fs::canonicalize(entry.path()) {
-                            Ok(path) => {
-                                owners.entry(path.clone()).or_insert_with(|| folder.clone());
-                                paths.insert(path);
-                            }
-                            Err(error) => folder_errors.push(ReaderFolderError {
-                                path: display_path(folder),
-                                error: format!(
-                                    "Could not inspect {}: {error}",
-                                    entry.path().display()
-                                ),
-                            }),
-                        }
-                    }
-                    Ok(_) => {}
-                    Err(error) => folder_errors.push(ReaderFolderError {
-                        path: display_path(folder),
-                        error: format!("Could not scan a folder entry: {error}"),
-                    }),
-                }
-            }
-        }
-        let mut paths = paths.into_iter().collect::<Vec<_>>();
-        alphanumeric_sort::sort_slice_by_path_key(&mut paths, PathBuf::as_path);
-        let mut errors = BTreeMap::new();
-        let mut remaining_cover_bytes = MAX_COVER_CACHE_BYTES;
-        let mut covers = BTreeMap::new();
-        for path in &paths {
-            let index = catalog.books.iter().position(|book| &book.path == path);
-            let index = index.unwrap_or_else(|| {
-                catalog.books.push(CatalogBook {
-                    id: Uuid::new_v4().to_string(),
-                    path: path.clone(),
-                    name: path
-                        .file_stem()
-                        .unwrap_or_default()
-                        .to_string_lossy()
-                        .into_owned(),
-                    folder: owners[path].clone(),
-                    pages: 0,
-                    size: 0,
-                    added_at: SystemTime::now()
-                        .duration_since(UNIX_EPOCH)
-                        .unwrap_or_default()
-                        .as_secs_f64()
-                        * 1000.0,
-                    version: None,
-                    progress: None,
-                });
-                catalog.books.len() - 1
-            });
-            let book = &mut catalog.books[index];
-            let result = (|| -> Result<()> {
-                let file = File::open(path)?;
-                let version = FileVersion::of(&file)?;
-                book.size = version.size;
-                if let Some(cover) = self
-                    .covers
-                    .get(&book.id)
-                    .filter(|cover| {
-                        cover.version == version && book.version.as_ref() == Some(&version)
-                    })
-                    .filter(|cover| cover.data.len() <= remaining_cover_bytes)
-                {
-                    remaining_cover_bytes -= cover.data.len();
-                    covers.insert(
-                        book.id.clone(),
-                        Cover {
-                            version,
-                            data: cover.data.clone(),
-                        },
-                    );
-                    return Ok(());
-                }
-                let mut archive = zip::ZipArchive::new(file)?;
-                let pages = index_pages(&mut archive)?;
-                book.pages = pages.len();
-                book.version = Some(version.clone());
-                if let Some(progress) = &mut book.progress {
-                    progress.page = progress.page.min(book.pages - 1);
-                }
-                if remaining_cover_bytes > 0 {
-                    let bytes = read_entry(&mut archive, &pages[0])?;
-                    let image = decode_cover(bytes)?.thumbnail(288, 384).to_rgba8();
-                    let encoded =
-                        webp::Encoder::from_rgba(image.as_raw(), image.width(), image.height())
-                            .encode(82.0);
-                    let data = format!("data:image/webp;base64,{}", STANDARD.encode(&*encoded));
-                    if data.len() <= remaining_cover_bytes {
-                        remaining_cover_bytes -= data.len();
-                        covers.insert(book.id.clone(), Cover { version, data });
-                    }
-                }
-                Ok(())
-            })();
-            if let Err(error) = result {
-                errors.insert(book.id.clone(), format!("{error:#}"));
-            }
-        }
-        for book in &catalog.books {
-            if !paths.contains(&book.path) {
-                errors.insert(
-                    book.id.clone(),
-                    "Chapter unavailable. Reconnect its folder or restore the file, then refresh."
-                        .to_owned(),
-                );
-            }
-        }
-        self.persist(&catalog)?;
-        self.catalog = catalog;
-        self.errors = errors;
-        self.folder_errors = folder_errors;
-        self.covers = covers;
-        Ok(self.library())
     }
 
     fn open(&mut self, book: &str) -> Result<ReaderSession> {
@@ -641,22 +711,21 @@ fn read_entry(archive: &mut zip::ZipArchive<File>, expected: &PageEntry) -> Resu
         bytes.len() as u64 <= MAX_PAGE_BYTES,
         "page exceeds the 64 MiB reader limit"
     );
-    validate_image(&bytes, expected.mime)?;
+    validate_image(&bytes)?;
     Ok(bytes)
 }
 
-fn validate_image(bytes: &[u8], expected_mime: &str) -> Result<ImageFormat> {
+/// Goes by the bytes: archives often hold JPEGs named `.png`, and the web view
+/// reads an image by its bytes too.
+fn validate_image(bytes: &[u8]) -> Result<()> {
     let format =
         image::guess_format(bytes).context("page image format is unsupported or corrupt")?;
-    let mime = match format {
-        ImageFormat::Jpeg => "image/jpeg",
-        ImageFormat::Png => "image/png",
-        ImageFormat::WebP => "image/webp",
-        _ => bail!("page image format is unsupported"),
-    };
     ensure!(
-        mime == expected_mime,
-        "page image format does not match its filename"
+        matches!(
+            format,
+            ImageFormat::Jpeg | ImageFormat::Png | ImageFormat::WebP
+        ),
+        "page image format is unsupported"
     );
     let (width, height) =
         image::ImageReader::with_format(Cursor::new(bytes), format).into_dimensions()?;
@@ -664,7 +733,7 @@ fn validate_image(bytes: &[u8], expected_mime: &str) -> Result<ImageFormat> {
         width > 0 && height > 0 && u64::from(width) * u64::from(height) <= MAX_PAGE_PIXELS,
         "page exceeds the 64 megapixel reader limit"
     );
-    Ok(format)
+    Ok(())
 }
 
 fn decode_cover(bytes: Vec<u8>) -> Result<image::DynamicImage> {
@@ -683,13 +752,19 @@ async fn blocking<T: Send + 'static>(
         .context("reader operation stopped unexpectedly")??)
 }
 
+/// The library as last saved; `refresh_reader_library` scans its folders.
 #[tauri::command]
 #[specta::specta]
 pub(crate) async fn get_reader_library(
     state: State<'_, ReaderState>,
 ) -> std::result::Result<ReaderLibrary, Error> {
     let state = state.inner.clone();
-    blocking(move || state.lock().refresh(None)).await
+    blocking(move || {
+        let state = state.lock();
+        state.loaded()?;
+        Ok(state.library())
+    })
+    .await
 }
 
 #[tauri::command]
@@ -706,8 +781,8 @@ pub(crate) async fn browse_reader_folder(
         return Ok(None);
     };
     let path = folder.path().to_owned();
-    let state = state.inner.clone();
-    blocking(move || state.lock().refresh(Some(path)).map(Some)).await
+    let state = state.inner().clone();
+    blocking(move || state.refresh(Some(path)).map(Some)).await
 }
 
 #[tauri::command]
@@ -715,8 +790,28 @@ pub(crate) async fn browse_reader_folder(
 pub(crate) async fn refresh_reader_library(
     state: State<'_, ReaderState>,
 ) -> std::result::Result<ReaderLibrary, Error> {
-    let state = state.inner.clone();
-    blocking(move || state.lock().refresh(None)).await
+    let state = state.inner().clone();
+    blocking(move || state.refresh(None)).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub(crate) async fn get_reader_cover(
+    book: String,
+    state: State<'_, ReaderState>,
+) -> std::result::Result<Bytes, Error> {
+    let state = state.inner().clone();
+    let permit = state
+        .covers
+        .clone()
+        .acquire_owned()
+        .await
+        .context("reader cover loading has stopped")?;
+    blocking(move || {
+        let _permit = permit;
+        state.cover(&book).map(Bytes)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -874,10 +969,10 @@ mod tests {
                 ("ComicInfo.xml", b"metadata"),
             ],
         );
-        let state = ReaderState::at(directory.path().join("catalog.json")).unwrap();
-        let mut state = state.inner.lock();
-        let library = state.refresh(Some(directory.path().to_owned())).unwrap();
+        let reader = ReaderState::at(directory.path().join("catalog.json")).unwrap();
+        let library = reader.refresh(Some(directory.path().to_owned())).unwrap();
         assert_eq!(library.books[0].pages, 2);
+        let mut state = reader.inner.lock();
         let opened = state.open(&library.books[0].id).unwrap();
         assert_eq!(
             opened
@@ -903,8 +998,8 @@ mod tests {
         let catalog = directory.path().join("catalog.json");
         let reader = ReaderState::at(catalog.clone()).unwrap();
         {
+            let library = reader.refresh(Some(folder.clone())).unwrap();
             let mut state = reader.inner.lock();
-            let library = state.refresh(Some(folder.clone())).unwrap();
             assert_eq!(library.books.len(), 2);
             assert!(
                 library
@@ -931,7 +1026,7 @@ mod tests {
         }
         fs::rename(&folder, directory.path().join("disconnected")).unwrap();
         let reloaded = ReaderState::at(catalog).unwrap();
-        let library = reloaded.inner.lock().refresh(None).unwrap();
+        let library = reloaded.refresh(None).unwrap();
         let chapter = library
             .books
             .iter()
@@ -949,8 +1044,8 @@ mod tests {
         let path = directory.path().join("chapter.cbz");
         archive(&path, &[("page.png", &png())]);
         let reader = ReaderState::at(directory.path().join("catalog.json")).unwrap();
+        let library = reader.refresh(Some(directory.path().to_owned())).unwrap();
         let mut state = reader.inner.lock();
-        let library = state.refresh(Some(directory.path().to_owned())).unwrap();
         state.open(&library.books[0].id).unwrap();
         let previous = state.session.as_ref().unwrap().clone();
         state.open(&library.books[0].id).unwrap();
@@ -961,6 +1056,31 @@ mod tests {
     }
 
     #[test]
+    fn keeps_a_cover_until_its_archive_changes() {
+        let directory = tempfile::tempdir().unwrap();
+        let books = directory.path().join("books");
+        fs::create_dir(&books).unwrap();
+        let path = books.join("chapter.cbz");
+        // A PNG by another name still reads.
+        archive(&path, &[("page.jpg", &png())]);
+        let reader = ReaderState::at(directory.path().join("catalog.json")).unwrap();
+        let first = reader.refresh(Some(books)).unwrap().books.remove(0);
+        let kept = |cover: &Option<String>| {
+            directory
+                .path()
+                .join("reader-covers")
+                .join(cover.as_ref().unwrap())
+        };
+        let cover = reader.cover(&first.id).unwrap();
+        assert_eq!(fs::read(kept(&first.cover)).unwrap(), cover);
+
+        archive(&path, &[("page.png", &png()), ("page2.png", &png())]);
+        assert!(reader.refresh(None).unwrap().books[0].cover != first.cover);
+        assert!(!kept(&first.cover).exists());
+        reader.cover(&first.id).unwrap();
+    }
+
+    #[test]
     fn settings_and_image_headers_are_validated_before_use() {
         let mut settings = ReaderSettings::default();
         assert!(settings.validate().is_ok());
@@ -968,7 +1088,7 @@ mod tests {
         assert!(settings.validate().is_err());
         settings.zoom = 9.0;
         assert!(settings.validate().is_err());
-        assert!(validate_image(&png(), "image/jpeg").is_err());
-        assert!(validate_image(b"not an image", "image/png").is_err());
+        assert!(validate_image(&png()).is_ok());
+        assert!(validate_image(b"not an image").is_err());
     }
 }

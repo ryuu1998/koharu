@@ -813,7 +813,8 @@ export type ReaderBook = {
   pages: number
   size: number
   added_at: number
-  thumbnail: string | null
+  /**  Names the cover `get_reader_cover` answers, anew when the file changes. */
+  cover: string | null
   error: string | null
   progress: ReaderProgress | null
 }
@@ -1134,6 +1135,7 @@ export const commands = {
     runner('get_batch_exports', (options) =>
       invoke<BatchExport[]>('get_batch_exports', { chapters, output }, options),
     ),
+  /** The library as last saved; `refresh_reader_library` scans its folders. */
   getReaderLibrary: () =>
     runner('get_reader_library', (options) =>
       invoke<ReaderLibrary>('get_reader_library', {}, options),
@@ -1145,6 +1147,10 @@ export const commands = {
   refreshReaderLibrary: () =>
     runner('refresh_reader_library', (options) =>
       invoke<ReaderLibrary>('refresh_reader_library', {}, options),
+    ),
+  getReaderCover: (book: string) =>
+    runner('get_reader_cover', (options) =>
+      invoke<ArrayBuffer>('get_reader_cover', { book }, options),
     ),
   openReaderBook: (book: string) =>
     runner('open_reader_book', (options) =>

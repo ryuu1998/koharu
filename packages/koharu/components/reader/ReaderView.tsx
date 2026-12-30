@@ -19,6 +19,7 @@ import {
   closeReaderBook,
   openReaderBook,
   saveReaderPosition,
+  saveReaderPositionSoon,
   setReaderPage,
   updateReaderSettings,
   useReaderStore,
@@ -67,7 +68,7 @@ export function ReaderView({ session }: { session: ReaderSession }) {
         viewport.current.scrollTop = 0
         viewport.current.scrollLeft = 0
       }
-      void saveReaderPosition()
+      saveReaderPositionSoon()
     },
     [session.pages.length, webtoon],
   )
@@ -342,9 +343,7 @@ export function ReaderView({ session }: { session: ReaderSession }) {
         ref={viewport}
         className={`reader-viewport ${webtoon ? 'is-webtoon' : 'is-paged'} ${zoom > 1 ? 'is-zoomed' : ''}`}
         onScroll={onScroll}
-        onScrollEnd={() => {
-          void saveReaderPosition()
-        }}
+        onScrollEnd={saveReaderPositionSoon}
         onPointerDown={pointerDown}
         onPointerMove={pointerMove}
         onPointerUp={(event) => pointerUp(event)}

@@ -28,6 +28,7 @@ import {
 } from '@/lib/reader'
 import { Button } from '@koharu/ui/components/button'
 
+import { ReaderCover } from './ReaderCover'
 import { ReaderView } from './ReaderView'
 
 import './library.css'
@@ -37,6 +38,7 @@ export function LibraryPage() {
   const library = useReaderStore((state) => state.library)
   const session = useReaderStore((state) => state.session)
   const busy = useReaderStore((state) => state.busy)
+  const opening = useReaderStore((state) => state.opening)
   const error = useReaderStore((state) => state.error)
   const [search, setSearch] = useState('')
   const [folder, setFolder] = useState('')
@@ -244,7 +246,7 @@ export function LibraryPage() {
                   </span>
                 </p>
               ))}
-              {busy && !library ? (
+              {busy && !library?.books.length ? (
                 <div className='reader-empty'>
                   <LoaderCircle className='animate-spin' />
                   <p>{t('reader.loading')}</p>
@@ -270,7 +272,7 @@ export function LibraryPage() {
                       key={book.id}
                       type='button'
                       className={`reader-book ${caption ? 'is-caption' : 'is-overlay'}`}
-                      disabled={busy || !!book.error}
+                      disabled={opening || !!book.error}
                       title={book.error ?? book.name}
                       onClick={() => void openReaderBook(book)}
                     >
@@ -278,11 +280,7 @@ export function LibraryPage() {
                         className='reader-book-cover'
                         style={{ width: cardSize, height: (cardSize * 4) / 3 }}
                       >
-                        {book.thumbnail ? (
-                          <img src={book.thumbnail} alt='' loading='lazy' />
-                        ) : (
-                          <BookOpen aria-hidden='true' />
-                        )}
+                        <ReaderCover key={book.cover} book={book} />
                         {!caption && (
                           <span className='reader-book-overlay-title'>
                             {book.name.replace(/\.cbz$/i, '')}
