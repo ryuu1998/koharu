@@ -3,16 +3,17 @@
 //! and a layer its children, as values, so the tree can't disagree with
 //! itself; an index of which page holds each layer is derived from them.
 
-use std::slice;
+use std::{collections::BTreeMap, slice};
 
+use image::DynamicImage;
 use imbl::{OrdMap, Vector};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
 use crate::{
-    Block, Content, Error, Hash, Layer, LayerId, LayerKind, Offset, PageId, PixelFormat, ProjectId,
-    Result, Size,
+    Blend, Block, Content, Error, Face, Hash, Kernel, Layer, LayerId, LayerKind, Offset, Opacity,
+    PageId, PixelFormat, ProjectId, Rect, Result, Script, Size,
 };
 
 /// A picture's stored tiles: tile position, then the hash of its compressed
@@ -29,6 +30,18 @@ pub struct Project {
     pub(crate) index: OrdMap<LayerId, PageId>,
     /// Each picture's tiles, under the id of the layer that owns it.
     pub(crate) tiles: OrdMap<LayerId, TileMap>,
+    pub(crate) meta: Meta,
+}
+
+/// What a project holds beyond its pages, kept as one value, so holding more
+/// is adding a field.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Type)]
+#[serde(deny_unknown_fields)]
+pub struct Meta {
+    /// The faces it sets in place of Preferences', by kernel, then script.
+    #[serde(default)]
+    #[specta(type = BTreeMap<Kernel, BTreeMap<String, Face>>)]
+    pub styles: OrdMap<Kernel, OrdMap<Script, Face>>,
 }
 
 /// A page: its size, the scan under it, and its layers with everything
@@ -39,6 +52,11 @@ pub struct Page {
     pub id: PageId,
     pub size: Size,
     pub background: Option<Background>,
+    /// The name of the file the page was made from, without its extension,
+    /// or for a PDF's page that name and the page's number, which a folder
+    /// export can name the page's file after. None when no file named it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
     /// Drawn first to last.
     pub layers: Vec<Layer>,
 }
@@ -50,6 +68,31 @@ pub struct Page {
 pub struct Background {
     pub file: Hash,
     pub visible: bool,
+    /// The part of the file the page shows, of the page's size, when it shows
+    /// only part: one of the pages a long strip was cut into, which keep the
+    /// strip as one file.
+    // Only import cuts a strip, so agents, whose tools' schemas go with every
+    // request, aren't told of it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(skip)]
+    pub region: Option<Rect>,
+}
+
+impl Background {
+    /// What the page shows of its file, decoded as `image`: all of it, or its
+    /// region, which the edits keep inside the file.
+    #[must_use]
+    pub fn crop(&self, image: &DynamicImage) -> DynamicImage {
+        match self.region {
+            None => image.clone(),
+            Some(region) => image.crop_imm(
+                region.x.unsigned_abs(),
+                region.y.unsigned_abs(),
+                region.width,
+                region.height,
+            ),
+        }
+    }
 }
 
 /// A picture a layer owns: a raster's or a mask's, or a block's mask's or
@@ -114,7 +157,8 @@ pub(crate) fn ids(layers: &[Layer]) -> Vec<LayerId> {
 }
 
 /// The first locked layer in `layer`'s subtree.
-pub(crate) fn locked_inside(layer: &Layer) -> Option<LayerId> {
+#[must_use]
+pub fn locked_inside(layer: &Layer) -> Option<LayerId> {
     depth_first(slice::from_ref(layer))
         .into_iter()
         .find(|layer| layer.locked)
@@ -125,6 +169,22 @@ pub(crate) fn locked_inside(layer: &Layer) -> Option<LayerId> {
 /// page's top level. Paths come from `position` and are used before the
 /// tree changes, so a bad one is a bug.
 impl Page {
+    /// The raster under every other layer, where a repair to the scan itself
+    /// goes; `None` when what's painted on the bottom layer wouldn't show as
+    /// painted: it's no raster, or is hidden, locked, faded, blended, or
+    /// masked.
+    #[must_use]
+    pub fn bottom_raster(&self) -> Option<LayerId> {
+        let layer = self.layers.first()?;
+        let plain = matches!(layer.content, Content::Raster(_))
+            && layer.visible
+            && !layer.locked
+            && layer.opacity == Opacity::OPAQUE
+            && layer.blend == Blend::Normal
+            && layer.children.is_empty();
+        plain.then_some(layer.id)
+    }
+
     /// The path to `id`, if this page's tree holds it.
     pub(crate) fn position(&self, id: LayerId) -> Option<Vec<usize>> {
         fn search(layers: &[Layer], id: LayerId, path: &mut Vec<usize>) -> bool {
@@ -172,7 +232,13 @@ impl Project {
             pages: OrdMap::new(),
             index: OrdMap::new(),
             tiles: OrdMap::new(),
+            meta: Meta::default(),
         }
+    }
+
+    #[must_use]
+    pub fn meta(&self) -> &Meta {
+        &self.meta
     }
 
     #[must_use]
@@ -285,8 +351,10 @@ impl Project {
         self.tiles.get(&layer)
     }
 
-    /// The first of `layer` and the layers above it that is locked.
-    pub(crate) fn locked_at(&self, layer: LayerId) -> Option<LayerId> {
+    /// The first of `layer` and the layers above it that is locked; `None`
+    /// for one outside the pages' trees, such as a block's part.
+    #[must_use]
+    pub fn locked_at(&self, layer: LayerId) -> Option<LayerId> {
         let (page, path) = self.place(layer)?;
         let page = &self.pages[&page];
         (1..=path.len())

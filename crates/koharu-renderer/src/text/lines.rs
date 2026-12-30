@@ -3,7 +3,7 @@
 
 use std::ops::Range;
 
-use super::breaks::{Break, Segment};
+use super::breaks::{Break, Segment, next_stop};
 
 /// How lines fill their room.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -34,8 +34,18 @@ pub(super) fn length(segments: &[Segment], range: Range<usize>, scale: f32) -> f
     let Some(last) = range.end.checked_sub(1).map(|at| &segments[at]) else {
         return 0.0;
     };
-    let advance: f32 = segments[range.clone()].iter().map(|m| m.advance).sum();
-    ended(advance, last, scale)
+    let before = segments[range.start..range.end - 1].iter().fold(0.0, after);
+    ended(before + last.advance, last, scale)
+}
+
+/// Where a line's pen stands past `segment`, from `at`, at the set size: on
+/// by its advance, or at the next tab stop past its text when it ends with a
+/// tab, which a line's last segment hangs instead.
+fn after(at: f32, segment: &Segment) -> f32 {
+    match segment.tab {
+        Some((tab, every)) => next_stop(at + segment.advance - tab, every),
+        None => at + segment.advance,
+    }
 }
 
 /// The length of a line whose segments advance `advance`, ending with
@@ -51,21 +61,28 @@ fn ended(advance: f32, last: &Segment, scale: f32) -> f32 {
 
 /// The cost of a line `used` long ending with `last`: its unfilled share
 /// squared, plus its break's penalty. A line longer than its room costs far
-/// more, so the least overflowing breaks win when nothing fits.
+/// more, as the square of one and how far it runs past, so when nothing fits
+/// a long word's overrun is split over more lines rather than left on one:
+/// two lines a little long had cost as much as one far too long, and the
+/// hyphen between them tipped it to the one.
 fn line_cost(last: &Segment, used: f32, room: f32, balance: Balance) -> f32 {
     let paragraph_end = matches!(last.after, Break::Mandatory | Break::End);
     let mut cost = match last.after {
         Break::Mandatory | Break::End => 0.0,
         Break::Normal if last.punctuation => 0.0,
+        // A break inside a phrase's 2, and half a line left empty's 25.
+        Break::Normal if last.inside_word => 27.0,
         // A break inside a phrase rather than after punctuation.
         Break::Normal => 2.0,
         // Above any line's slack, so a word hyphenates only where its line
         // can't hold it whole: Comicraft avoids a hyphen whenever it can.
         Break::Hyphen => 1_000.0,
     };
+    let falls_short = balance == Balance::Ragged && paragraph_end;
     if used > room + 0.01 {
-        cost += 1_000_000.0 * (1.0 + (used - room) / room.max(1.0));
-    } else if room > 0.0 && !(balance == Balance::Ragged && paragraph_end) {
+        let over = (used - room) / room.max(1.0);
+        cost += 1_000_000.0 * (1.0 + over) * (1.0 + over);
+    } else if room > 0.0 && !falls_short {
         let slack = (room - used) / room;
         cost += 100.0 * slack * slack;
     }
@@ -82,15 +99,15 @@ fn ends(
     scale: f32,
     room: f32,
 ) -> impl Iterator<Item = (usize, f32)> + '_ {
-    let mut advance = 0.0;
+    let mut at = 0.0;
     let mut stop = false;
     (start + 1..=segments.len()).map_while(move |end| {
         if stop {
             return None;
         }
         let last = &segments[end - 1];
-        advance += last.advance;
-        let used = ended(advance, last, scale);
+        let used = ended(at + last.advance, last, scale);
+        at = after(at, last);
         let long = used > room * 2.0 + 1.0;
         stop = last.after == Break::Mandatory
             || (long && end > start + 1 && last.after != Break::Hyphen);
@@ -211,10 +228,14 @@ mod tests {
             visible_end: 0,
             advance: advance + 1.0,
             trailing: 1.0,
+            tab: None,
             hyphen: 0.0,
             after: Break::Normal,
             punctuation: false,
+            inside_word: false,
             size: 0.0,
+            rise: 0.0,
+            sink: 0.0,
         }
     }
 

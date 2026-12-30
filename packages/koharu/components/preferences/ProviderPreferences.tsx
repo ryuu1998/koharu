@@ -3,9 +3,10 @@
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { openUrl } from '@tauri-apps/plugin-opener'
 import { Eraser } from 'lucide-react'
-import { useId, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { Downloads } from '@/components/controls/Downloads'
 import {
   NumberField,
   PreferencePage,
@@ -13,6 +14,7 @@ import {
   PreferenceSection,
 } from '@/components/preferences/PreferenceFields'
 import { modelsKey, refresh, send } from '@/lib/queries'
+import { useKoharuStore } from '@/lib/store'
 import { vendorName, vendorTraits } from '@/lib/vendors'
 import {
   Channel,
@@ -24,6 +26,7 @@ import {
 } from '@koharu/ipc/protocol'
 import { Button } from '@koharu/ui/components/button'
 import { Input } from '@koharu/ui/components/input'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@koharu/ui/components/tooltip'
 
 const vendorsKey = ['vendors'] as const
 
@@ -43,7 +46,12 @@ export function ProviderPreferences({
   onChange: (value: Providers) => void
 }) {
   const { t } = useTranslation()
-  const vendors = useQuery({ queryKey: vendorsKey, queryFn: () => commands.listVendors() })
+  // Asked again each time this opens, as a vendor's own program is signed in to outside Koharu.
+  const vendors = useQuery({
+    queryKey: vendorsKey,
+    queryFn: () => commands.listVendors(),
+    staleTime: 0,
+  })
   /** `vendor`'s endpoint with `patch` merged in; an endpoint with nothing left set goes. */
   const update = (vendor: string, patch: Endpoint) => {
     const endpoint: Endpoint = { ...value[vendor], ...patch }
@@ -139,15 +147,24 @@ function KeyField({ vendor }: { vendor: Vendor }) {
           }}
         />
         {vendor.connected && (
-          <Button
-            type='button'
-            variant='outline'
-            size='icon'
-            aria-label={t('settings.providers.clearCredential', { provider: name })}
-            onClick={() => store.mutate(null)}
-          >
-            <Eraser />
-          </Button>
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  type='button'
+                  variant='destructive'
+                  size='icon'
+                  aria-label={t('settings.providers.clearCredential', { provider: name })}
+                  onClick={() => store.mutate(null)}
+                />
+              }
+            >
+              <Eraser />
+            </TooltipTrigger>
+            <TooltipContent>
+              {t('settings.providers.clearCredential', { provider: name })}
+            </TooltipContent>
+          </Tooltip>
         )}
       </div>
     </div>
@@ -183,44 +200,11 @@ function SignInField({ vendor }: { vendor: Vendor }) {
         {t('settings.providers.subscription')}
       </span>
       {signIn.isPending ? (
-        <div className='grid gap-2 rounded-md border bg-muted/40 p-2.5'>
-          {prompt?.code && (
-            <p className='font-mono text-base font-semibold tracking-[0.18em] select-text'>
-              {prompt.code}
-            </p>
-          )}
-          <p className='text-[11px] leading-4 text-muted-foreground'>
-            {prompt === null
-              ? t('settings.providers.signingIn')
-              : prompt.code
-                ? t('settings.providers.deviceCodeHint')
-                : t('settings.providers.browserHint')}
-          </p>
-          <div className='flex flex-wrap gap-2'>
-            {prompt && (
-              <Button
-                type='button'
-                variant='outline'
-                size='sm'
-                onClick={() => void openUrl(prompt.url).catch(() => undefined)}
-              >
-                {t('settings.providers.openPage')}
-              </Button>
-            )}
-            <Button
-              type='button'
-              variant='ghost'
-              size='sm'
-              onClick={() => send(commands.stopSignIn)}
-            >
-              {t('common.cancel')}
-            </Button>
-          </div>
-        </div>
+        <SigningIn vendor={vendor} prompt={prompt} />
       ) : (
         <Button
           type='button'
-          variant='outline'
+          variant={vendor.connected ? 'destructive' : 'outline'}
           size='sm'
           className='justify-self-start'
           aria-label={
@@ -237,11 +221,63 @@ function SignInField({ vendor }: { vendor: Vendor }) {
   )
 }
 
+/** What a sign-in waits on, with a way to stop it: the download of the vendor's own program, which
+ * signs the user in, or the user on the page it opened, with the code to enter there. */
+function SigningIn({ vendor, prompt }: { vendor: Vendor; prompt: SignInPrompt | null }) {
+  const { t } = useTranslation()
+  const download = useKoharuStore((state) =>
+    Object.values(state.downloads).find(
+      ({ name, state }) => state === 'Running' && name.startsWith(vendor.name),
+    ),
+  )
+
+  return (
+    <div className='grid gap-2 rounded-md border bg-muted/40 p-2.5'>
+      {prompt?.code && (
+        <p className='font-mono text-base font-semibold tracking-[0.18em] select-text'>
+          {prompt.code}
+        </p>
+      )}
+      {download ? (
+        <Downloads downloads={[download]} />
+      ) : (
+        <p className='text-[11px] leading-4 text-muted-foreground'>
+          {prompt === null
+            ? t('settings.providers.signingIn')
+            : prompt.code
+              ? t('settings.providers.deviceCodeHint')
+              : t('settings.providers.browserHint')}
+        </p>
+      )}
+      <div className='flex flex-wrap gap-2'>
+        {prompt && (
+          <Button
+            type='button'
+            variant='outline'
+            size='sm'
+            onClick={() => void openUrl(prompt.url).catch(() => undefined)}
+          >
+            {t('settings.providers.openPage')}
+          </Button>
+        )}
+        <Button type='button' variant='ghost' size='sm' onClick={() => send(commands.stopSignIn)}>
+          {t('common.cancel')}
+        </Button>
+      </div>
+    </div>
+  )
+}
+
 /** A base URL, which reaches the preferences when the field loses the focus holding a URL, or
- * nothing for the vendor's own server. */
+ * nothing for the vendor's own server, and shows what they then hold. */
 function BaseUrlField({ value, onChange }: { value: string; onChange: (value: string) => void }) {
   const { t } = useTranslation()
   const [draft, setDraft] = useState(value)
+
+  useEffect(() => {
+    setDraft(value)
+  }, [value])
+
   const valid = draft === '' || URL.canParse(draft)
   return (
     <label className='grid gap-1 text-[10px] text-muted-foreground'>

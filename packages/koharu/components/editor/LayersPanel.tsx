@@ -30,20 +30,23 @@ import {
   Type,
   X,
 } from 'lucide-react'
-import { type MouseEvent, useEffect, useMemo, useRef, useState } from 'react'
+import { type MouseEvent, type Ref, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { LayersMenu } from '@/components/editor/LayersMenu'
 import {
   dropMoves,
   findLayer,
   isBlockLayer,
   isContainer,
-  isLockedLayer,
+  isRemovableLayer,
   isTextLayer,
+  layerActions,
+  outermostLayers,
   plainText,
-  walkLayers,
   type BlockLayer,
   type Drop,
+  type LayerActions,
   type Part,
   type Placed,
 } from '@/lib/document'
@@ -89,9 +92,24 @@ export function LayersPanel() {
   }, [selected])
 
   const rows = useMemo(() => (page ? displayedLayers(page.layers) : []), [page])
+  const pickedPart = (layer: Layer) =>
+    isBlockLayer(layer)
+      ? (['cleanup', 'mask'] as const).find((part) => selected.includes(layer[part]?.id ?? ''))
+      : undefined
+  // The topmost selected row scrolls into view; selecting more below it, as a range does, scrolls
+  // nothing.
+  const topmost = rows.find(
+    ({ placed: { layer } }) => selected.includes(layer.id) || pickedPart(layer),
+  )?.placed.layer.id
+  const topmostRow = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    topmostRow.current?.scrollIntoView({ block: 'nearest' })
+  }, [topmost])
   // A drag of rows: the layers it carries, in the scene's order, and where it would put them now.
   const [drag, setDrag] = useState<{ layers: LayerId[]; drop: Drop | null } | null>(null)
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 4 } }))
+  // What the right-click menu acts on, read as it opens, so it keeps its items while it closes.
+  const [actions, setActions] = useState<LayerActions | null>(null)
 
   const deletion = useMutation({
     mutationFn: (layer: LayerId) => deleteLayers([layer]),
@@ -113,13 +131,10 @@ export function LayersPanel() {
     return layers.length > 1 ? `${name} +${layers.length - 1}` : name
   }
 
-  /** A drag carries every selected layer when it starts on a selected row, else that row's. */
+  /** A drag carries every selected layer, with those inside it, when it starts on a selected row,
+   * else that row's. */
   const carried = (layer: LayerId) =>
-    selected.includes(layer)
-      ? walkLayers(page.layers)
-          .map(({ layer }) => layer.id)
-          .filter((id) => selected.includes(id))
-      : [layer]
+    selected.includes(layer) ? outermostLayers(page.layers, selected) : [layer]
 
   /** Where the pointer is over the row under it: its top or bottom quarter puts the layers above
    * or below it, and a container's middle into it; another row's halves, above or below. Above is
@@ -131,16 +146,9 @@ export function LayersPanel() {
     let drop: Drop | null = null
     if (over && target && 'clientY' in start) {
       const at = (start.clientY + delta.y - over.rect.top) / over.rect.height
-      const zone: Drop['zone'] = isContainer(target)
-        ? at < 0.25
-          ? 'after'
-          : at > 0.75
-            ? 'before'
-            : 'inside'
-        : at < 0.5
-          ? 'after'
-          : 'before'
-      const candidate = { target: target.id, zone }
+      const inside = isContainer(target) && at >= 0.25 && at <= 0.75
+      const beside = at < 0.5 ? 'after' : 'before'
+      const candidate: Drop = { target: target.id, zone: inside ? 'inside' : beside }
       if (dropMoves(page.layers, layers, candidate)) drop = candidate
     }
     setDrag({ layers, drop })
@@ -161,7 +169,8 @@ export function LayersPanel() {
 
   // Modifier semantics mirror the page rail: ctrl/meta toggles, shift selects a display range.
   const selectLayer = (layer: LayerId, additive: boolean, range: boolean) => {
-    if (!additive && !range) {
+    const extending = additive || range
+    if (!extending) {
       anchor.current = layer
       if (selected.length === 1 && selected[0] === layer) {
         setExpandedLayer((current) => (current === layer ? null : layer))
@@ -190,6 +199,14 @@ export function LayersPanel() {
     )
   }
 
+  /** A right-click on a selected layer opens the menu for every selected one, and on another selects
+   * it first, as Photoshop's Layers panel does. */
+  const openMenu = (layer: LayerId) => {
+    const within = selected.includes(layer)
+    if (!within) selectLayer(layer, false, false)
+    setActions(layerActions(page.layers, within ? selected : [layer]))
+  }
+
   return (
     <div className='flex min-h-0 flex-1 flex-col'>
       <DndContext
@@ -206,36 +223,38 @@ export function LayersPanel() {
       >
         <ScrollArea className='min-h-0 flex-1'>
           <div className='py-0.5'>
-            {rows.map(({ placed, depth }, index) => {
-              const { layer } = placed
-              return (
-                <LayerRow
-                  key={layer.id}
-                  layer={layer}
-                  index={index}
-                  depth={depth}
-                  selected={selected.includes(layer.id)}
-                  picked={
-                    isBlockLayer(layer)
-                      ? (['cleanup', 'mask'] as const).find((part) =>
-                          selected.includes(layer[part]?.id ?? ''),
-                        )
-                      : undefined
-                  }
-                  onPick={(part, toggle) => isBlockLayer(layer) && pickPart(layer, part, toggle)}
-                  expanded={expandedLayer === layer.id}
-                  onSelect={(event) =>
-                    selectLayer(layer.id, event.ctrlKey || event.metaKey, event.shiftKey)
-                  }
-                  onToggle={() => send(setVisibility, [layer.id], !layer.visible, null)}
-                  onLock={() => send(setLocked, [layer.id], !layer.locked)}
-                  movable={!isLockedLayer(placed)}
-                  carried={drag?.layers.includes(layer.id) ?? false}
-                  drop={drag?.drop?.target === layer.id ? drag.drop.zone : undefined}
-                  onDelete={() => deletion.mutate(layer.id)}
-                />
-              )
-            })}
+            <LayersMenu actions={actions}>
+              {rows.map(({ placed, depth }, index) => {
+                const { layer } = placed
+                return (
+                  <LayerRow
+                    key={layer.id}
+                    ref={layer.id === topmost ? topmostRow : undefined}
+                    layer={layer}
+                    index={index}
+                    depth={depth}
+                    selected={selected.includes(layer.id)}
+                    picked={pickedPart(layer)}
+                    onPick={(part, toggle) => isBlockLayer(layer) && pickPart(layer, part, toggle)}
+                    expanded={expandedLayer === layer.id}
+                    onMenu={() => openMenu(layer.id)}
+                    onSelect={(event) =>
+                      selectLayer(layer.id, event.ctrlKey || event.metaKey, event.shiftKey)
+                    }
+                    onToggle={() => send(setVisibility, [layer.id], !layer.visible, null)}
+                    onLock={() => send(setLocked, [layer.id], !layer.locked)}
+                    lockedAbove={placed.ancestors.some((ancestor) => ancestor.locked)}
+                    carried={[...placed.ancestors, layer].some(({ id }) =>
+                      drag?.layers.includes(id),
+                    )}
+                    drop={drag?.drop?.target === layer.id ? drag.drop.zone : undefined}
+                    onDelete={
+                      isRemovableLayer(placed) ? () => deletion.mutate(layer.id) : undefined
+                    }
+                  />
+                )
+              })}
+            </LayersMenu>
             {rows.length === 0 && <EmptyInspector>{t('layers.empty')}</EmptyInspector>}
           </div>
         </ScrollArea>
@@ -252,21 +271,24 @@ export function LayersPanel() {
 }
 
 function LayerRow({
+  ref,
   layer,
   index,
   depth,
   selected,
   picked,
   expanded,
+  onMenu,
   onSelect,
   onPick,
   onToggle,
   onLock,
-  movable,
+  lockedAbove,
   carried,
   drop,
   onDelete,
 }: {
+  ref: Ref<HTMLDivElement> | undefined
   layer: Layer
   index: number
   depth: number
@@ -274,28 +296,36 @@ function LayerRow({
   /** The block's part selected for the brush, if one is. */
   picked: Part | undefined
   expanded: boolean
+  /** A right-click on it, before the panel's menu opens. */
+  onMenu: () => void
   onSelect: (event: MouseEvent<HTMLButtonElement>) => void
   onPick: (part: Part, toggle: boolean) => void
   onToggle: () => void
   onLock: () => void
-  /** Whether it can be dragged: not locked, nor in a locked layer. */
-  movable: boolean
+  /** Whether a layer above it is locked, so it can't be dragged or faded, nor its lock changed. */
+  lockedAbove: boolean
   /** Whether the drag in progress carries it. */
   carried: boolean
   /** Where the drag in progress would put its layers relative to this row's layer in the scene:
    * after it shows above the row, before it below. */
   drop: Drop['zone'] | undefined
-  onDelete: () => void
+  onDelete?: () => void
 }) {
   const { t } = useTranslation()
   const name = localizedLayerName(layer, index, t)
   const detail = t(`layers.kinds.${layer.kind}`)
   const Icon = layerIcon(layer)
   const block = isBlockLayer(layer) ? layer : null
-  const handle = useDraggable({ id: layer.id, disabled: !movable })
+  const locked = layer.locked || lockedAbove
+  const handle = useDraggable({ id: layer.id, disabled: locked })
   const target = useDroppable({ id: layer.id })
   return (
-    <div className='group min-w-0 px-1 py-px' style={{ paddingLeft: `${depth * 10 + 4}px` }}>
+    <div
+      ref={ref}
+      className='group min-w-0 px-1 py-px'
+      onContextMenu={onMenu}
+      style={{ paddingLeft: `${depth * 10 + 4}px` }}
+    >
       <div
         data-selected={selected || picked !== undefined}
         data-expanded={expanded}
@@ -352,7 +382,8 @@ function LayerRow({
                     layer.locked ? t('layers.unlock', { name }) : t('layers.lock', { name })
                   }
                   aria-pressed={layer.locked}
-                  className='grid size-6 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/25'
+                  disabled={lockedAbove}
+                  className='grid size-6 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/25 disabled:pointer-events-none disabled:opacity-50'
                   onClick={onLock}
                 />
               }
@@ -378,7 +409,7 @@ function LayerRow({
         </div>
         {expanded && (
           <div className='animate-in duration-150 fade-in slide-in-from-top-1 motion-reduce:animate-none'>
-            <LayerEditor layer={layer} onDelete={layer.locked ? undefined : onDelete} />
+            <LayerEditor layer={layer} locked={locked} onDelete={onDelete} />
           </div>
         )}
       </div>
@@ -386,10 +417,24 @@ function LayerRow({
   )
 }
 
-function LayerEditor({ layer, onDelete }: { layer: Layer; onDelete?: () => void }) {
+function LayerEditor({
+  layer,
+  locked,
+  onDelete,
+}: {
+  layer: Layer
+  locked: boolean
+  onDelete?: () => void
+}) {
   const { t } = useTranslation()
   const name = localizedLayerName(layer, 0, t)
   const [opacity, setOpacity] = useState(layer.opacity * 100)
+  const editor = useRef<HTMLDivElement>(null)
+
+  // It opens in view, under its row.
+  useEffect(() => {
+    editor.current?.scrollIntoView({ block: 'nearest' })
+  }, [])
 
   useEffect(() => {
     setOpacity(layer.opacity * 100)
@@ -401,7 +446,7 @@ function LayerEditor({ layer, onDelete }: { layer: Layer; onDelete?: () => void 
   })
 
   return (
-    <div className='grid min-w-0 gap-1.5 px-1.5 pt-0.5 pb-1.5'>
+    <div ref={editor} className='grid min-w-0 gap-1.5 px-1.5 pt-0.5 pb-1.5'>
       <div className='flex min-w-0 items-center gap-1.5'>
         <span className='shrink-0 text-[8px] font-medium text-muted-foreground uppercase'>
           {t('inspector.opacity')}
@@ -413,7 +458,7 @@ function LayerEditor({ layer, onDelete }: { layer: Layer; onDelete?: () => void 
             max={100}
             step={1}
             value={opacity}
-            disabled={layer.locked}
+            disabled={locked}
             className='[&_[data-slot=slider-thumb]]:size-2'
             onValueChange={setOpacity}
             onValueCommitted={(next) => fade.mutate(next)}

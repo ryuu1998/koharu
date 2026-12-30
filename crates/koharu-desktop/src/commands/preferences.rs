@@ -7,6 +7,7 @@ use futures::future::{AbortHandle, Abortable};
 use koharu_agent::AgentConfig;
 use koharu_config::secrets::SecretString;
 use koharu_llm::{Model, Providers, SignInPrompt, VENDORS};
+use koharu_pets::PetsConfig;
 use koharu_pipeline::PipelineConfig;
 use koharu_renderer::RendererConfig;
 use parking_lot::Mutex;
@@ -23,6 +24,7 @@ pub struct Preferences {
     pub renderer: RendererConfig,
     pub agent: AgentConfig,
     pub providers: Providers,
+    pub pets: PetsConfig,
 }
 
 fn preferences() -> anyhow::Result<Preferences> {
@@ -31,6 +33,7 @@ fn preferences() -> anyhow::Result<Preferences> {
         renderer: koharu_config::get()?,
         agent: koharu_config::get()?,
         providers: koharu_config::get()?,
+        pets: koharu_config::get()?,
     })
 }
 
@@ -55,14 +58,16 @@ pub async fn save_preferences(
             renderer,
             agent,
             providers,
+            pets,
         } = preferences;
         koharu_config::update(|section: &mut PipelineConfig| *section = pipeline)?;
         koharu_config::update(|section: &mut RendererConfig| *section = renderer)?;
         koharu_config::update(|section: &mut AgentConfig| *section = agent)?;
         koharu_config::update(|section: &mut Providers| *section = providers)?;
+        koharu_config::update(|section: &mut PetsConfig| *section = pets)?;
         let saved = self::preferences()?;
         app.pipeline.set_config(saved.pipeline.clone());
-        app.renderer.set_config(saved.renderer.clone());
+        app.pets.keep(saved.pets.clone());
         // The preferences are saved by now, so a page that fails to redraw
         // with them doesn't fail the save.
         if let Err(error) = app.refresh() {
@@ -92,18 +97,14 @@ pub struct Vendor {
 #[tauri::command]
 #[specta::specta]
 pub async fn list_vendors() -> Result<Vec<Vendor>> {
-    Ok(tokio::task::spawn_blocking(|| -> anyhow::Result<_> {
-        VENDORS
-            .iter()
-            .map(|&name| {
-                Ok(Vendor {
-                    name: name.to_owned(),
-                    connected: koharu_config::secrets::get(name)?.is_some(),
-                })
-            })
-            .collect()
-    })
-    .await??)
+    let mut vendors = Vec::with_capacity(VENDORS.len());
+    for &name in VENDORS {
+        vendors.push(Vendor {
+            name: name.to_owned(),
+            connected: koharu_llm::connected(name).await?,
+        });
+    }
+    Ok(vendors)
 }
 
 /// Stores `vendor`'s API key, encrypted with the key the OS credential
@@ -111,14 +112,11 @@ pub async fn list_vendors() -> Result<Vec<Vendor>> {
 #[tauri::command]
 #[specta::specta]
 pub async fn set_api_key(vendor: String, key: Option<String>) -> Result<()> {
-    Ok(tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
-        match key {
-            Some(key) => koharu_config::secrets::set(&vendor, &SecretString::from(key))?,
-            None => koharu_config::secrets::delete(&vendor)?,
-        }
-        Ok(())
-    })
-    .await??)
+    match key {
+        Some(key) => koharu_config::secrets::set(&vendor, SecretString::from(key)).await?,
+        None => koharu_config::secrets::delete(&vendor).await?,
+    }
+    Ok(())
 }
 
 /// The sign-in waiting for the user, which the next one or `stop_sign_in`

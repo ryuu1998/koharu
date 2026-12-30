@@ -10,8 +10,8 @@ use kurbo::{Affine, BezPath};
 
 use super::{Place, Run};
 use crate::{
-    Content, Created, Error, Layer, LayerId, LayerKind, NewLayer, Offset, Path, Ref, Result,
-    Transform, Uuid,
+    Content, Created, Error, Layer, LayerId, LayerKind, NewLayer, Offset, Path, Projection, Ref,
+    Result, Transform, Uuid,
     project::{ids, locked_inside, may_hold},
 };
 
@@ -59,6 +59,7 @@ impl Run<'_, '_> {
                 format!("index {index} is past the end ({len})"),
             ));
         }
+        let given = id.is_some();
         let (uuid, label) = self.new_id(op, id)?;
         let id = LayerId(uuid);
         let mut layer = Layer::new(id, new.clone());
@@ -68,6 +69,7 @@ impl Run<'_, '_> {
             id,
             label: label.clone(),
         });
+        let label = label.or_else(|| given.then(|| uuid.to_string()));
         self.number_parts(op, &mut layer, label.as_deref())?;
         self.project.insert(page, &list, index, layer);
         Ok(())
@@ -202,7 +204,8 @@ impl Run<'_, '_> {
 
     /// Merges `patch` into the layer's own values as JSON and parses the
     /// result back, so a misspelt field or a value of the wrong shape fails
-    /// and nothing changes.
+    /// and nothing changes. A patch into a block's missing translation, such
+    /// as a style set before any words, merges into the one a text op adds.
     pub(super) fn update_layer(&mut self, op: usize, layer: &Ref, patch: &Value) -> Result<()> {
         let place = self.place(layer)?;
         let old = self.get(&place).own();
@@ -222,38 +225,62 @@ impl Run<'_, '_> {
         {
             return Err(Error::invalid(
                 op,
-                format!("{:?} changes only through set_text", content.as_str()),
+                format!(
+                    "{:?} changes only through set_text or set_rich_text",
+                    content.as_str()
+                ),
             ));
         }
-        let mut json = serde_json::to_value(&old).expect("layers serialize");
+        let mut base = old.clone();
+        if let Content::Block(block) = &mut base.content
+            && fields.get("translation").is_some_and(Value::is_object)
+        {
+            block
+                .translation
+                .get_or_insert_with(|| block.source.blank());
+        }
+        let mut json = serde_json::to_value(&base).expect("layers serialize");
         json_patch::merge(&mut json, patch);
         let new: Layer =
             serde_json::from_value(json).map_err(|error| Error::invalid(op, error.to_string()))?;
         if new == old {
             return Ok(());
         }
-        // A lock under a locked layer can't come off, but a layer's own lock
-        // can.
+        // Showing or hiding a layer, or a block's part, takes no lock, as in
+        // Photoshop. A layer's own lock comes off unless a layer above it is
+        // locked; anything else needs neither it nor one above it locked.
+        let mut shown = new.clone();
+        shown.visible = old.visible;
+        if let (Content::Block(block), Content::Block(was)) = (&mut shown.content, &old.content) {
+            block.mask.visible = was.mask.visible;
+            block.cleanup.visible = was.cleanup.visible;
+        }
         let only_lock = Layer {
             locked: old.locked,
             ..new.clone()
         } == old;
-        match (only_lock, self.parent(&place)) {
-            (true, Some(parent)) => self.unlocked(op, parent)?,
-            (true, None) => {}
-            (false, _) => self.unlocked(op, old.id)?,
+        let held_by = if shown == old {
+            None
+        } else if only_lock {
+            self.parent(&place)
+        } else {
+            Some(old.id)
+        };
+        if let Some(layer) = held_by {
+            self.unlocked(op, layer)?;
         }
         self.check_names(op, &new)?;
         self.put(op, &place, new)
     }
 
     /// Puts `transform` on a layer's own geometry. Pixels never resample,
-    /// so a picture takes only a whole-pixel translation.
+    /// so a picture takes only a whole-pixel translation, and only a text,
+    /// drawn from its glyphs' outlines, takes a perspective.
     pub(super) fn transform_layer(
         &mut self,
         op: usize,
         layer: &Ref,
-        transform: Transform,
+        transform: Projection,
     ) -> Result<()> {
         let id = LayerId(self.resolve(layer)?);
         let picture = self.project.picture(id);
@@ -271,14 +298,29 @@ impl Run<'_, '_> {
         if picture.is_some_and(|picture| picture.locked) {
             return Err(Error::Locked { op, layer: id });
         }
-        let affine = Affine::from(transform);
-        let turned = |old: &mut Transform| *old = (affine * Affine::from(*old)).into();
-        let reshaped = |old: &mut Path| {
+        let affine = || {
+            transform.affine().ok_or_else(|| {
+                Error::invalid(
+                    op,
+                    format!("layer {id} isn't a text, so it takes no perspective"),
+                )
+            })
+        };
+        let projected = |old: &mut Projection| -> Result<()> {
+            *old = (transform * *old)
+                .checked()
+                .map_err(|error| Error::invalid(op, error))?;
+            Ok(())
+        };
+        let turned = |old: &mut Transform, affine: Affine| {
+            *old = (affine * Affine::from(*old)).into();
+        };
+        let reshaped = |old: &mut Path, affine: Affine| {
             let mut path = BezPath::from(&*old);
             path.apply_affine(affine);
             *old = Path::try_from(path.to_svg()).expect("kurbo writes path data it reads");
         };
-        let moved = |offset: &mut Offset| {
+        let moved = |offset: &mut Offset, affine: Affine| {
             let [a, b, c, d, x, y] = affine.as_coeffs();
             let by = |at: i32, by: f64| {
                 let to = f64::from(at) + by;
@@ -300,21 +342,23 @@ impl Run<'_, '_> {
         let old = self.get(&place).own();
         let mut new = old.clone();
         match &mut new.content {
-            Content::Block(block) if block.mask.id == id => moved(&mut block.mask.content.offset)?,
+            Content::Block(block) if block.mask.id == id => {
+                moved(&mut block.mask.content.offset, affine()?)?;
+            }
             Content::Block(block) if block.cleanup.id == id => {
-                moved(&mut block.cleanup.content.offset)?;
+                moved(&mut block.cleanup.content.offset, affine()?)?;
             }
             Content::Block(block) => {
                 let text = block.translation.as_mut().unwrap_or(&mut block.source);
-                turned(&mut text.transform);
+                projected(&mut text.transform)?;
             }
-            Content::Text(text) => turned(&mut text.transform),
-            Content::Image(image) => turned(&mut image.transform),
-            Content::Shape(shape) => reshaped(&mut shape.path),
-            Content::Panel(panel) => reshaped(&mut panel.outline),
-            Content::Balloon(balloon) => reshaped(&mut balloon.outline),
-            Content::Raster(raster) => moved(&mut raster.offset)?,
-            Content::Mask(mask) => moved(&mut mask.offset)?,
+            Content::Text(text) => projected(&mut text.transform)?,
+            Content::Image(image) => turned(&mut image.transform, affine()?),
+            Content::Shape(shape) => reshaped(&mut shape.path, affine()?),
+            Content::Panel(panel) => reshaped(&mut panel.outline, affine()?),
+            Content::Balloon(balloon) => reshaped(&mut balloon.outline, affine()?),
+            Content::Raster(raster) => moved(&mut raster.offset, affine()?)?,
+            Content::Mask(mask) => moved(&mut mask.offset, affine()?)?,
             Content::Group(_) => {
                 return Err(Error::invalid(op, "a group has no geometry of its own"));
             }

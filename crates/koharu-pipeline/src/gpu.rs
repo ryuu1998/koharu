@@ -12,12 +12,13 @@ use std::{
     any::Any,
     cmp::Ordering,
     collections::{BinaryHeap, HashMap, HashSet},
-    sync::mpsc,
+    sync::{Arc, mpsc},
 };
 
 use bytesize::ByteSize;
 use koharu_runtime::Device;
 use koharu_torch::Cuda;
+use parking_lot::Mutex;
 use tokio::runtime::Handle;
 use tokio_util::sync::CancellationToken;
 
@@ -42,10 +43,12 @@ pub(crate) struct Gpu(mpsc::Sender<(Turn, Work)>);
 impl Gpu {
     pub(crate) fn spawn(runtime: Handle) -> Self {
         let (sender, receiver) = mpsc::channel::<(Turn, Work)>();
-        // Cancelled when the runtime shuts down, which drops its tasks before
-        // it stops its timers.
         let shutdown = CancellationToken::new();
-        let guard = shutdown.clone().drop_guard();
+        let loading = Arc::new(Mutex::new(()));
+        let guard = Shutdown {
+            token: shutdown.clone(),
+            loading: Arc::clone(&loading),
+        };
         runtime.spawn(async move {
             let _guard = guard;
             std::future::pending::<()>().await;
@@ -56,6 +59,7 @@ impl Gpu {
                 let mut models = Models {
                     runtime,
                     shutdown,
+                    loading,
                     loaded: HashMap::new(),
                     device: None,
                 };
@@ -92,18 +96,25 @@ impl Gpu {
     /// Gives back to the device what libtorch's caching allocator keeps of
     /// the tensors calls freed, ahead of the calls queued. The cache grows
     /// page by page, as pages need different sizes, and the device counts
-    /// it as used. It's left while no model is loaded: before the first,
-    /// the runtime hasn't loaded libtorch, as a project opening stops what
-    /// isn't running.
+    /// it as used.
     pub(crate) fn empty_cache(&self) {
-        self.run(Turn::Upkeep, |models| {
-            if !models.loaded.is_empty()
-                && Cuda::device_count() > 0
-                && let Err(error) = Cuda::empty_cache()
-            {
-                tracing::warn!("libtorch's cache wasn't emptied: {error}");
-            }
-        });
+        self.run(Turn::Upkeep, |models| models.empty_cache());
+    }
+}
+
+/// Dropped when the runtime shuts down, which drops its tasks before it stops
+/// its timers: it stops a load, then waits for it to leave the runtime, as a
+/// load already polling doesn't see the stop until its next poll, and reaches
+/// a stopped timer in this one when its connections close under it.
+struct Shutdown {
+    token: CancellationToken,
+    loading: Arc<Mutex<()>>,
+}
+
+impl Drop for Shutdown {
+    fn drop(&mut self) {
+        self.token.cancel();
+        drop(self.loading.lock());
     }
 }
 
@@ -146,6 +157,8 @@ pub(crate) struct Key {
 pub(crate) struct Models {
     runtime: Handle,
     shutdown: CancellationToken,
+    /// Held while a load is on the runtime.
+    loading: Arc<Mutex<()>>,
     loaded: HashMap<Key, Box<dyn Any + Send>>,
     /// The runtime's device, once a model has loaded on it.
     device: Option<&'static Device>,
@@ -165,10 +178,12 @@ impl Models {
     {
         if !self.loaded.contains_key(key) {
             let _span = tracing::info_span!("load", model = %key.name).entered();
-            // This thread isn't the runtime's, so a load here outlives its
-            // shutdown, and Tokio panics on a timer polled after, as a
-            // download waiting to retry polls one.
+            // This thread isn't the runtime's, so a load here would outlive
+            // its shutdown, and Tokio panics on a timer polled after, as a
+            // download waiting to retry polls one; `Shutdown` stops the load
+            // and waits for it to let `loading` go.
             let shutdown = &self.shutdown;
+            let _loading = self.loading.lock();
             let (model, device) = self.runtime.block_on(async {
                 tokio::select! {
                     biased;
@@ -199,9 +214,26 @@ impl Models {
             .expect("a key loads one kind of model"))
     }
 
-    /// Unloads every model `wanted` doesn't hold.
+    /// Unloads every model `wanted` doesn't hold, and gives what they held
+    /// back to the device: libtorch's cache keeps it otherwise, and the
+    /// device counts it as used (koharu-rs/koharu#1484).
     pub(crate) fn retain(&mut self, wanted: &HashSet<Key>) {
+        let loaded = self.loaded.len();
         self.loaded.retain(|key, _| wanted.contains(key));
+        if self.loaded.len() < loaded {
+            self.empty_cache();
+        }
+    }
+
+    /// Empties libtorch's cache. It's left until a model has loaded on the
+    /// device: before, the runtime hasn't loaded libtorch, as a project
+    /// opening stops what isn't running.
+    fn empty_cache(&self) {
+        if self.device.is_some()
+            && let Err(error) = koharu_torch::empty_cache()
+        {
+            tracing::warn!("libtorch's cache wasn't emptied: {error}");
+        }
     }
 }
 
@@ -227,9 +259,7 @@ where
             source,
         })?;
     let cuda = Cuda::device_count() > 0;
-    if cuda {
-        Cuda::empty_cache().map_err(|source| failure(key, device, cuda, source.into()))?;
-    }
+    koharu_torch::empty_cache().map_err(|source| failure(key, device, cuda, source.into()))?;
     let model = load(device)
         .await
         .map_err(|source| failure(key, device, cuda, source))?;

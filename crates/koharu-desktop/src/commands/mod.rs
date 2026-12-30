@@ -1,12 +1,15 @@
 //! The commands the React interface calls.
 
-mod agent;
+pub(crate) mod agent;
 mod canvas;
 #[cfg(debug_assertions)]
 mod debug;
 mod export;
 mod fonts;
-mod import;
+mod gallery;
+mod hardware;
+pub(crate) mod import;
+mod keyboard;
 mod pages;
 mod preferences;
 mod processing;
@@ -65,6 +68,7 @@ pub fn handler() -> impl Fn(Invoke<CefRuntime>) -> bool + Send + Sync + 'static 
         pages::show,
         scene::query,
         scene::edit,
+        scene::preview,
         scene::undo,
         scene::redo,
         scene::go_to,
@@ -84,24 +88,44 @@ pub fn handler() -> impl Fn(Invoke<CefRuntime>) -> bool + Send + Sync + 'static 
         preferences::sign_in,
         preferences::stop_sign_in,
         preferences::sign_out,
+        gallery::list_sites,
+        gallery::search_site,
+        gallery::browse_site,
+        gallery::open_series,
+        gallery::get_cover,
+        gallery::sign_in_site,
+        gallery::sign_out_site,
+        gallery::get_account,
+        gallery::read_chapter,
         fonts::list_fonts,
         fonts::get_font_preview,
+        fonts::get_style_sample,
         import::import,
         export::export,
+        keyboard::get_keyboard,
+        hardware::get_hardware,
         canvas::set_viewport,
         canvas::set_tool,
         canvas::set_brush,
+        canvas::set_wand,
+        canvas::set_stamp,
         canvas::set_colors,
         canvas::set_story,
+        canvas::set_original,
+        canvas::set_rulers,
+        canvas::set_grid,
         canvas::style_typing,
+        canvas::preview_typing,
+        canvas::annotate_typing,
         canvas::fit,
         canvas::set_zoom,
+        canvas::reset_view,
         canvas::select,
+        canvas::reveal,
         canvas::nudge,
         processing::fill,
         canvas::deselect,
-        #[cfg(debug_assertions)]
-        debug::capture,
+        canvas::capture,
         #[cfg(debug_assertions)]
         debug::debug_pointer,
     ];
@@ -137,6 +161,7 @@ pub fn bindings(types: &mut Types) -> Vec<Function> {
         pages::show,
         scene::query,
         scene::edit,
+        scene::preview,
         scene::undo,
         scene::redo,
         scene::go_to,
@@ -156,19 +181,40 @@ pub fn bindings(types: &mut Types) -> Vec<Function> {
         preferences::sign_in,
         preferences::stop_sign_in,
         preferences::sign_out,
+        gallery::list_sites,
+        gallery::search_site,
+        gallery::browse_site,
+        gallery::open_series,
+        gallery::get_cover,
+        gallery::sign_in_site,
+        gallery::sign_out_site,
+        gallery::get_account,
+        gallery::read_chapter,
         fonts::list_fonts,
         fonts::get_font_preview,
+        fonts::get_style_sample,
         import::import,
         export::export,
+        keyboard::get_keyboard,
+        hardware::get_hardware,
         canvas::set_viewport,
         canvas::set_tool,
         canvas::set_brush,
+        canvas::set_wand,
+        canvas::set_stamp,
         canvas::set_colors,
         canvas::set_story,
+        canvas::set_original,
+        canvas::set_rulers,
+        canvas::set_grid,
         canvas::style_typing,
+        canvas::preview_typing,
+        canvas::annotate_typing,
         canvas::fit,
         canvas::set_zoom,
+        canvas::reset_view,
         canvas::select,
+        canvas::reveal,
         canvas::nudge,
         processing::fill,
         canvas::deselect,
