@@ -161,6 +161,7 @@ pub fn run(context: tauri::Context<CefRuntime>, files: Vec<PathBuf>) -> Result<(
         .plugin(koharu_sentry::plugin())
         .on_web_content_process_terminate(koharu_sentry::web_content_process_terminated)
         .manage(app)
+        .manage(commands::reader::ReaderState::new()?)
         .invoke_handler(commands::handler())
         .setup(move |tauri| {
             tauri.manage(gallery::client(tauri.handle().clone())?);
