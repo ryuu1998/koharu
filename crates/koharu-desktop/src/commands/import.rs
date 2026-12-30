@@ -352,7 +352,7 @@ fn in_name_order(path: &Path, mut images: Members) -> anyhow::Result<Vec<NamedIm
 }
 
 /// A ZIP or CBZ archive's images.
-fn extract_zip(path: &Path) -> anyhow::Result<Vec<NamedImage>> {
+pub(super) fn extract_zip(path: &Path) -> anyhow::Result<Vec<NamedImage>> {
     let mut archive = zip::ZipArchive::new(File::open(path)?)
         .with_context(|| format!("failed to read the archive {}", path.display()))?;
     let mut images = Vec::new();

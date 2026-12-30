@@ -1,6 +1,10 @@
 //! The commands the React interface calls.
 
 pub(crate) mod agent;
+pub(crate) mod batch;
+mod batch_archive;
+mod batch_queue;
+mod batch_source;
 mod canvas;
 #[cfg(debug_assertions)]
 mod debug;
@@ -107,6 +111,17 @@ pub fn handler() -> impl Fn(Invoke<CefRuntime>) -> bool + Send + Sync + 'static 
         reader::close_reader_book,
         reader::save_reader_settings,
         reader::save_reader_progress,
+        batch::process_batch,
+        batch::append_batch,
+        batch::reorder_batch,
+        batch::remove_batch,
+        batch::retry_batch,
+        batch::pause_batch,
+        batch::resume_batch,
+        batch::stop_batch,
+        batch_source::browse_batch_source,
+        batch_source::browse_batch_output,
+        batch_source::get_batch_exports,
         fonts::list_fonts,
         fonts::get_font_preview,
         fonts::get_style_sample,
@@ -209,6 +224,17 @@ pub fn bindings(types: &mut Types) -> Vec<Function> {
         reader::close_reader_book,
         reader::save_reader_settings,
         reader::save_reader_progress,
+        batch::process_batch,
+        batch::append_batch,
+        batch::reorder_batch,
+        batch::remove_batch,
+        batch::retry_batch,
+        batch::pause_batch,
+        batch::resume_batch,
+        batch::stop_batch,
+        batch_source::browse_batch_source,
+        batch_source::browse_batch_output,
+        batch_source::get_batch_exports,
         fonts::list_fonts,
         fonts::get_font_preview,
         fonts::get_style_sample,

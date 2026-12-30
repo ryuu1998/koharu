@@ -13,6 +13,7 @@ use koharu_runtime::{Awake, keep_awake};
 use koharu_scene::{Content, LayerId, PageId, Project, ProjectId, Session};
 use parking_lot::Mutex;
 use petgraph::stable_graph::{NodeIndex, StableDiGraph};
+use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 
 use super::Mode;
@@ -26,6 +27,10 @@ pub(crate) struct Run {
     pub(super) config: Arc<PipelineConfig>,
     pub(super) area: Option<Arc<AreaWork>>,
     pub(super) graph: StableDiGraph<Job, ()>,
+    /// Whether its pages are translated apart, not as one conversation.
+    pub(super) independent: bool,
+    /// Who waits for it to rest, while it's paused.
+    pub(super) paused: Option<Vec<oneshot::Sender<()>>>,
     pub(super) cancel: CancellationToken,
     _awake: Awake,
 }
@@ -139,6 +144,14 @@ impl Plan {
 }
 
 impl Run {
+    /// How many of its jobs `which` holds for are running.
+    pub(super) fn running(&self, which: impl Fn(&Job) -> bool) -> usize {
+        self.graph
+            .node_weights()
+            .filter(|job| job.running && which(job))
+            .count()
+    }
+
     pub(crate) fn new(
         id: RunId,
         session: Arc<Mutex<Session>>,
@@ -146,6 +159,7 @@ impl Run {
         config: PipelineConfig,
         plan: Plan,
         stages: &BTreeSet<Stage>,
+        independent: bool,
     ) -> Self {
         let mut graph = StableDiGraph::new();
         let mut translated = None;
@@ -172,7 +186,9 @@ impl Run {
                 if let Some(&recognize) = jobs.get(&Stage::Recognize) {
                     graph.add_edge(recognize, translate, ());
                 }
-                if let Some(before) = translated.replace(translate) {
+                if !independent
+                    && let Some(before) = translated.replace(translate)
+                {
                     graph.add_edge(before, translate, ());
                 }
             }
@@ -185,6 +201,8 @@ impl Run {
             config: Arc::new(config),
             area: plan.area,
             graph,
+            independent,
+            paused: None,
             cancel: CancellationToken::new(),
             _awake: keep_awake(),
         }
@@ -296,6 +314,7 @@ mod tests {
             PipelineConfig::default(),
             plan,
             &stages,
+            false,
         );
         assert_eq!(ready(&run), [(0, Stage::Detect), (1, Stage::Detect)]);
         finish(&mut run, 1, Stage::Detect);

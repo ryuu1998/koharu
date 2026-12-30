@@ -3,6 +3,7 @@
 import { useEffect } from 'react'
 
 import { TitleBar } from '@/components/app/TitleBar'
+import { BatchPage } from '@/components/batch/BatchPage'
 import { Editor } from '@/components/editor/Editor'
 import { SettingsPage } from '@/components/preferences/SettingsPage'
 import { LibraryPage } from '@/components/reader/LibraryPage'
@@ -18,8 +19,9 @@ export function KoharuApp() {
   const selectLayers = useKoharuStore((state) => state.selectLayers)
   const settingsOpen = useKoharuStore((state) => state.settingsOpen)
   const libraryOpen = useKoharuStore((state) => state.libraryOpen)
+  const batchOpen = useKoharuStore((state) => state.batchOpen)
   const activePage = project?.page
-  const editorOpen = project && !settingsOpen && !libraryOpen
+  const editorOpen = project && !settingsOpen && !libraryOpen && !batchOpen
 
   useEffect(() => {
     if (selectedPages.length > 0) return
@@ -39,6 +41,8 @@ export function KoharuApp() {
         <SettingsPage />
       ) : libraryOpen ? (
         <LibraryPage />
+      ) : batchOpen ? (
+        <BatchPage />
       ) : project ? (
         <Editor />
       ) : (

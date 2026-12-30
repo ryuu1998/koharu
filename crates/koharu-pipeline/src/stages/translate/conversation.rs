@@ -93,6 +93,8 @@ pub(crate) struct Conversation {
     counted: Option<(u64, u64)>,
     /// A hosted model, connected for its first page, and its reference.
     hosted: Option<(String, DynModel<Completion>)>,
+    /// Whether it's one page's own, without the pages before it.
+    pub(super) alone: bool,
 }
 
 impl Conversation {
@@ -176,6 +178,18 @@ impl Conversation {
 pub(crate) struct Conversations(HashMap<ProjectId, Arc<Mutex<Conversation>>>);
 
 impl Conversations {
+    /// A page's own conversation, so an independent run's pages are
+    /// translated at once.
+    pub(crate) fn alone() -> OwnedMutexGuard<Conversation> {
+        let conversation = Conversation {
+            alone: true,
+            ..Conversation::default()
+        };
+        Arc::new(Mutex::new(conversation))
+            .try_lock_owned()
+            .expect("nothing else has it")
+    }
+
     /// Whether a translation holds `project`'s conversation.
     pub(crate) fn busy(&self, project: ProjectId) -> bool {
         self.0

@@ -5799,6 +5799,7 @@ dependencies = [
  "anyhow",
  "arboard",
  "avif-decode",
+ "base64 0.23.1",
  "block2 0.6.2",
  "bytemuck",
  "cef",

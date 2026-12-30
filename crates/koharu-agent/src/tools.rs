@@ -295,6 +295,7 @@ impl Tool for Run {
         let request = Request {
             target: args.target,
             stages: args.stages,
+            independent: false,
             config: None,
         };
         let run = tools

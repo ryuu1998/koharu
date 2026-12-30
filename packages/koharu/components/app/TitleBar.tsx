@@ -105,12 +105,14 @@ export function TitleBar() {
   const settingsOpen = useKoharuStore((state) => state.settingsOpen)
   const libraryOpen = useKoharuStore((state) => state.libraryOpen)
   const setLibraryOpen = useKoharuStore((state) => state.setLibraryOpen)
+  const batchOpen = useKoharuStore((state) => state.batchOpen)
+  const setBatchOpen = useKoharuStore((state) => state.setBatchOpen)
   const reading = useKoharuStore((state) => state.reading)
   const setReading = useKoharuStore((state) => state.setReading)
   // Undo, Redo, Select All Layers and Delete act on the editor's page, Paste shows the page it
   // adds there, and the View menu changes how the editor shows it, so, as their shortcuts, only
   // while it shows. The reader draws its pages on the same canvas, fit and as they are.
-  const covered = settingsOpen || reading || libraryOpen
+  const covered = settingsOpen || reading || libraryOpen || batchOpen
   const { importPages, importing } = useImportPages()
   const paste = usePaste()
   const updateCheck = useMutation({ mutationFn: () => checkForUpdates(true) })
@@ -420,6 +422,14 @@ export function TitleBar() {
         </Menubar>
         <button
           type='button'
+          aria-pressed={batchOpen && !settingsOpen}
+          onClick={() => setBatchOpen(!batchOpen || settingsOpen)}
+          className='relative z-10 ml-1 rounded px-2 py-1 text-[11px] text-muted-foreground hover:bg-primary/10 aria-pressed:text-foreground'
+        >
+          {t('batch.tab')}
+        </button>
+        <button
+          type='button'
           aria-pressed={libraryOpen && !settingsOpen}
           onClick={() => setLibraryOpen(!libraryOpen || settingsOpen)}
           className='relative z-10 ml-1 rounded px-2 py-1 text-[11px] text-muted-foreground hover:bg-primary/10 aria-pressed:text-foreground'
@@ -444,7 +454,7 @@ export function TitleBar() {
           )}
         </div>
 
-        {project && !settingsOpen && !libraryOpen && (
+        {project && !settingsOpen && !libraryOpen && !batchOpen && (
           <ToggleGroup
             value={[reading ? 'read' : 'edit']}
             onValueChange={([next]) => next && setReading(next === 'read')}
