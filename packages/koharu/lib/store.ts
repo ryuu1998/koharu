@@ -122,6 +122,7 @@ interface KoharuStore {
   historyOpen: boolean
   /** Whether the start view shows the gallery, not the projects. */
   galleryOpen: boolean
+  libraryOpen: boolean
   /** Whether the main window reads the open project, not edits it. */
   reading: boolean
   /** How far an extension's chapter loading into the open project went. */
@@ -141,6 +142,7 @@ interface KoharuStore {
   setBarPlace: (place: { x: number; y: number } | null) => void
   setHistoryOpen: (open: boolean) => void
   setGalleryOpen: (open: boolean) => void
+  setLibraryOpen: (open: boolean) => void
   setReading: (reading: boolean) => void
   selectLayers: (layers: LayerId[]) => void
   setTool: (tool: CanvasTool) => void
@@ -186,6 +188,7 @@ export const useKoharuStore = create<KoharuStore>()(
       barPlace: null,
       historyOpen: false,
       galleryOpen: false,
+      libraryOpen: false,
       reading: false,
       loading: null,
       selectPages: (selectedPages) => set({ selectedPages: [...new Set(selectedPages)] }),
@@ -204,6 +207,8 @@ export const useKoharuStore = create<KoharuStore>()(
       setBarPlace: (barPlace) => set({ barPlace }),
       setHistoryOpen: (historyOpen) => set({ historyOpen }),
       setGalleryOpen: (galleryOpen) => set({ galleryOpen }),
+      setLibraryOpen: (libraryOpen) =>
+        set({ libraryOpen, ...(libraryOpen ? { settingsOpen: false } : {}) }),
       setReading: (reading) => set({ reading }),
       selectLayers: (selectedLayers) => set({ selectedLayers: [...new Set(selectedLayers)] }),
       setTool: (tool) => set({ tool }),
