@@ -101,7 +101,7 @@ impl Library {
 /// What a new project holds, and a file from before projects held their own
 /// styles takes: Preferences' styles, as a new InDesign document takes the
 /// styles made with none open.
-fn preferred() -> Result<Meta> {
+pub fn preferred() -> Result<Meta> {
     let config: RendererConfig = koharu_config::get()?;
     let mut meta = Meta::default();
     for (kernel, faces) in config.styles {

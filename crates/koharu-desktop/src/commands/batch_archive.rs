@@ -24,7 +24,9 @@ pub(super) struct Chapter {
 }
 
 impl Chapter {
-    pub fn open(path: &Path) -> Result<Self> {
+    /// The chapter at `path` as a project holding `meta`, whose styles letter
+    /// its translations.
+    pub fn open(path: &Path, meta: Meta) -> Result<Self> {
         let (names, pages): (Vec<_>, Vec<_>) = import::extract_zip(path)?.into_iter().unzip();
         let pages = pages
             .into_par_iter()
@@ -32,7 +34,7 @@ impl Chapter {
             .collect::<Result<Vec<_>>>()?;
         let comic_info = read_comic_info(path)?;
         let directory = tempfile::tempdir().context("create temporary chapter project")?;
-        let mut session = Session::create(directory.path().join("chapter.khr"), Meta::default())?;
+        let mut session = Session::create(directory.path().join("chapter.khr"), meta)?;
         let mut ops = Vec::with_capacity(pages.len() * 2);
         for (index, bytes) in pages.into_iter().enumerate() {
             let background = Some(Hash::of(&bytes));
@@ -202,7 +204,7 @@ mod tests {
         zip.start_file("ComicInfo.xml", options)?;
         zip.write_all(b"<ComicInfo/>")?;
         zip.finish()?;
-        let chapter = Chapter::open(&source)?;
+        let chapter = Chapter::open(&source, Meta::default())?;
         assert_eq!(
             chapter.names,
             [Some("page2".to_owned()), Some("page10".to_owned())]
