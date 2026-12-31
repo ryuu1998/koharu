@@ -447,6 +447,20 @@ impl ReaderState {
         Ok(state.library())
     }
 
+    /// Takes a folder out of the library. Its files stay on disk, and its
+    /// chapters' progress in the catalog, for when it's added again.
+    fn remove(&self, folder: &str) -> Result<ReaderLibrary> {
+        // A scan under way would put the folder back.
+        let _scan = self.scan.lock();
+        let mut state = self.inner.lock();
+        let mut catalog = state.catalog.clone();
+        catalog.folders.retain(|path| display_path(path) != folder);
+        state.persist(&catalog)?;
+        state.catalog = catalog;
+        state.folder_errors.retain(|failure| failure.path != folder);
+        Ok(state.library())
+    }
+
     /// A chapter's cover as WebP, kept on disk until its file changes.
     fn cover(&self, book: &str) -> Result<Vec<u8>> {
         let (path, version, cover) = {
@@ -559,6 +573,8 @@ impl LibraryState {
                 .catalog
                 .books
                 .iter()
+                // A removed folder's chapters stay only for their progress.
+                .filter(|book| self.catalog.folders.contains(&book.folder))
                 .map(|book| ReaderBook {
                     id: book.id.clone(),
                     path: display_path(&book.path),
@@ -783,6 +799,16 @@ pub(crate) async fn browse_reader_folder(
     let path = folder.path().to_owned();
     let state = state.inner().clone();
     blocking(move || state.refresh(Some(path)).map(Some)).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub(crate) async fn remove_reader_folder(
+    folder: String,
+    state: State<'_, ReaderState>,
+) -> std::result::Result<ReaderLibrary, Error> {
+    let state = state.inner().clone();
+    blocking(move || state.remove(&folder)).await
 }
 
 #[tauri::command]
@@ -1036,6 +1062,29 @@ mod tests {
         assert_eq!(library.settings.zoom, 1.5);
         assert!(chapter.error.is_some());
         assert_eq!(library.folder_errors.len(), 1);
+    }
+
+    #[test]
+    fn a_removed_folder_keeps_its_files_and_its_progress_for_later() {
+        let directory = tempfile::tempdir().unwrap();
+        let folder = directory.path().join("books");
+        fs::create_dir(&folder).unwrap();
+        archive(&folder.join("chapter.cbz"), &[("page.png", &png())]);
+        let reader = ReaderState::at(directory.path().join("catalog.json")).unwrap();
+        let library = reader.refresh(Some(folder.clone())).unwrap();
+        reader.inner.lock().catalog.books[0].progress = Some(ReaderProgress {
+            page: 0,
+            offset: 0.4,
+            finished: false,
+        });
+
+        let removed = reader.remove(&library.folders[0]).unwrap();
+        assert!(removed.folders.is_empty() && removed.books.is_empty());
+        assert!(reader.refresh(None).unwrap().books.is_empty());
+        assert!(folder.join("chapter.cbz").exists());
+
+        let library = reader.refresh(Some(folder)).unwrap();
+        assert_eq!(library.books[0].progress.as_ref().unwrap().offset, 0.4);
     }
 
     #[test]

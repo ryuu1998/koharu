@@ -649,6 +649,7 @@ export type ImportSource =
 /**  The inpainters, by id in the section and by name. */
 export type Inpainter =
   | 'lama'
+  | 'moebius'
   | 'flux3-klein'
   | 'qwen-image'
   | 'qwen-image-uncensored'
@@ -1823,6 +1824,10 @@ export const commands = {
   browseReaderFolder: () =>
     runner('browse_reader_folder', (options) =>
       invoke<ReaderLibrary | null>('browse_reader_folder', {}, options),
+    ),
+  removeReaderFolder: (folder: string) =>
+    runner('remove_reader_folder', (options) =>
+      invoke<ReaderLibrary>('remove_reader_folder', { folder }, options),
     ),
   refreshReaderLibrary: () =>
     runner('refresh_reader_library', (options) =>
