@@ -12,6 +12,7 @@ export const recognizers: Record<Recognizer, string> = {
 
 export const inpainters: Record<Inpainter, string> = {
   lama: 'LaMa',
+  moebius: 'Moebius Manga',
   'flux3-klein': 'FLUX.3 Klein',
   'qwen-image': 'Qwen-Image 2.1 Turbo',
   'qwen-image-uncensored': 'Qwen-Image 2.1 Uncensored',

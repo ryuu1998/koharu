@@ -22,8 +22,8 @@ const TOOLS: CanvasTool[] = ['marquee', 'lasso', 'magic_wand']
  * it, as Photoshop's Contextual Task Bar offers it below a selection: the model it draws with,
  * what to draw there, Generate, and Deselect. The model is the fill's own, saved as
  * `[pipeline.inpainter] fill`, apart from the one that cleans pages; Generate fills the area with
- * it after the prompt, or with the inpainter's own prompt when it's empty. LaMa takes no prompt,
- * so with it the bar has none. */
+ * it after the prompt, or with the inpainter's own prompt when it's empty. LaMa and Moebius take no prompt,
+ * so with them the bar has none. */
 export function FillBar() {
   const { t } = useTranslation()
   const area = useKoharuStore((state) => state.area)
@@ -37,7 +37,7 @@ export function FillBar() {
 
   const pipeline = preferences.pipeline
   const model = pipeline.inpainter?.fill ?? 'flux3-klein'
-  const prompted = model !== 'lama'
+  const prompted = model !== 'lama' && model !== 'moebius'
   const generate = () => send(commands.fill, (prompted && prompt.trim()) || null, model)
   return (
     <ContextBar bounds={area} aria-label={t('fill.title')}>

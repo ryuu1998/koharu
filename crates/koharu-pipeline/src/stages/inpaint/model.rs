@@ -9,6 +9,7 @@ use koharu_ml::{
     flux3_klein::{self, Flux3Klein},
     ideogram4_6::{self, Ideogram46},
     lama::{self, Lama},
+    moebius::{self, Moebius},
     qwen_image::{self, QwenImage},
     qwen_image_uncensored::{self, QwenImageUncensored},
 };
@@ -26,6 +27,8 @@ pub enum Inpainter {
     #[default]
     #[strum(to_string = "LaMa")]
     Lama,
+    #[strum(to_string = "Moebius Manga")]
+    Moebius,
     #[strum(to_string = "FLUX.3 Klein")]
     Flux3Klein,
     #[strum(to_string = "Qwen-Image 2.1 Turbo")]
@@ -82,6 +85,22 @@ impl Inpaint for Lama {
     /// Past it LaMa crops around each masked region and runs once for each.
     fn pass(&self) -> u32 {
         lama::WHOLE
+    }
+}
+
+impl Inpaint for Moebius {
+    fn inference(
+        &self,
+        image: &RgbImage,
+        mask: &GrayImage,
+        // It takes no prompt.
+        _: &str,
+    ) -> anyhow::Result<RgbImage> {
+        Moebius::inference(self, image, mask)
+    }
+
+    fn pass(&self) -> u32 {
+        moebius::SIDE
     }
 }
 
@@ -232,6 +251,7 @@ impl Inpaint for Ideogram46 {
 pub(super) async fn load(model: Inpainter, device: &'static Device) -> anyhow::Result<Model> {
     Ok(match model {
         Inpainter::Lama => Box::new(Lama::load(device).await?),
+        Inpainter::Moebius => Box::new(Moebius::load(device).await?),
         Inpainter::Flux3Klein => Box::new(Flux3Klein::load(device).await?),
         Inpainter::QwenImage => Box::new(QwenImage::load(device).await?),
         Inpainter::QwenImageUncensored => Box::new(QwenImageUncensored::load(device).await?),

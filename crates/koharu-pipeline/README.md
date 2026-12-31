@@ -324,7 +324,7 @@ doesn't name in English.
 | `detector.dilation` | 3 pixels |
 | `detector.thresholds.text`, `onomatopoeia` | the model's own; balloons and panels always take the model's |
 | `recognizer.model` | `hayai-ocr`, or `paddle-ocr-vl` |
-| `inpainter.model` | `lama`, or `flux3-klein`, `qwen-image`, `qwen-image-uncensored` or `ideogram-4.6` |
+| `inpainter.model` | `lama`, or `moebius`, `flux3-klein`, `qwen-image`, `qwen-image-uncensored` or `ideogram-4.6` |
 | `inpainter.fill` | `flux3-klein`, or another inpainter, the one Generative Fill's bar picks and keeps, as Photoshop's Generative Fill keeps its own model [Photoshop Generative Fill] |
 | `inpainter.prompt` | asks the model to remove all text and keep everything else, for a run that brings none |
 | `translator.model` | `koharu/index-translate-9b` |
