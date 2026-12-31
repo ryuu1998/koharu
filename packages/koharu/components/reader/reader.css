@@ -124,8 +124,7 @@
   gap: 6px;
   position: absolute;
   z-index: 2;
-  background: color-mix(in srgb, var(--background) 94%, transparent);
-  backdrop-filter: blur(16px);
+  background: color-mix(in srgb, var(--background) 96%, transparent);
 }
 .reader-topbar {
   top: 0;
@@ -385,7 +384,6 @@
   .reader-topbar,
   .reader-bottombar {
     background: var(--background);
-    backdrop-filter: none;
   }
 }
 
