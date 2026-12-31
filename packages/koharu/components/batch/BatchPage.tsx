@@ -14,7 +14,7 @@ import {
   Square,
   type LucideIcon,
 } from 'lucide-react'
-import { useRef, useState } from 'react'
+import { useCallback, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { BatchCard } from '@/components/batch/BatchCard'
@@ -83,7 +83,6 @@ export function BatchPage() {
   const exported = useBatchStore((s) => s.exported)
   const setSource = useBatchStore((s) => s.setSource)
   const setOutput = useBatchStore((s) => s.setOutput)
-  const select = useBatchStore((s) => s.select)
   const running = useBatchStore((s) => s.running)
   const stopping = useBatchStore((s) => s.stopping)
   const pauseState = useBatchStore((s) => s.pauseState)
@@ -92,6 +91,8 @@ export function BatchPage() {
   const sortDescending = useBatchStore((s) => s.sortDescending)
   const translateLast = useBatchStore((s) => s.translateLast)
   const setTranslateLast = useBatchStore((s) => s.setTranslateLast)
+  const translateNames = useBatchStore((s) => s.translateNames)
+  const setTranslateNames = useBatchStore((s) => s.setTranslateNames)
   const statuses = useBatchStore((s) => s.statuses)
   const report = useBatchStore((s) => s.report)
   const completed = useBatchStore((s) => s.completedChapters)
@@ -104,11 +105,17 @@ export function BatchPage() {
     runId: string | null
   } | null>(null)
   const [busy, setBusy] = useState<'source' | 'output' | null>(null)
-  const chapters = sortBatchChapters(source?.chapters ?? [], sortBy, sortDescending, {
-    statuses,
-    exported,
-    selected,
-  })
+  const chapters = useMemo(
+    () =>
+      sortBatchChapters(source?.chapters ?? [], sortBy, sortDescending, {
+        statuses,
+        exported,
+        selected,
+      }),
+    [source, sortBy, sortDescending, statuses, exported, selected],
+  )
+  const shown = useRef(chapters)
+  shown.current = chapters
   const replacements = selected.filter((path) => exported[path]).length
 
   const browseSource = async () => {
@@ -147,7 +154,9 @@ export function BatchPage() {
   }
 
   /** Shift takes every chapter from the last one picked to this one, in the order shown. */
-  const pick = (path: string, checked: boolean, range: boolean) => {
+  const pick = useCallback((path: string, checked: boolean, range: boolean) => {
+    const { selected, select } = useBatchStore.getState()
+    const chapters = shown.current
     const from = chapters.findIndex((chapter) => chapter.path === lastPicked.current)
     const to = chapters.findIndex((chapter) => chapter.path === path)
     const paths =
@@ -161,7 +170,7 @@ export function BatchPage() {
     void select(
       checked ? [...selected, ...paths] : selected.filter((entry) => !paths.includes(entry)),
     ).catch(() => undefined)
-  }
+  }, [])
 
   return (
     <main className='flex min-h-0 flex-1 flex-col overflow-hidden bg-[var(--surface-canvas)]'>
@@ -218,19 +227,15 @@ export function BatchPage() {
             <Button
               variant='outline'
               className='h-10 px-4'
-              disabled={stopping || pauseState === 'pausing'}
+              disabled={stopping}
               onClick={() =>
-                void (pauseState === 'paused' ? resumeBatch() : pauseBatch()).catch(() => undefined)
+                void (pauseState === 'playing' ? pauseBatch() : resumeBatch()).catch(
+                  () => undefined,
+                )
               }
             >
-              {pauseState === 'paused' ? <Play /> : <Pause />}
-              {t(
-                pauseState === 'paused'
-                  ? 'batch.resume'
-                  : pauseState === 'pausing'
-                    ? 'batch.pausing'
-                    : 'batch.pause',
-              )}
+              {pauseState === 'playing' ? <Pause /> : <Play />}
+              {t(pauseState === 'playing' ? 'batch.pause' : 'batch.resume')}
             </Button>
             <Button
               variant='outline'
@@ -313,6 +318,18 @@ export function BatchPage() {
               )}
               <span className='flex-1' />
               <label
+                title={t('batch.translateNamesHint')}
+                className='me-2 flex cursor-pointer items-center gap-2'
+              >
+                <Switch
+                  size='sm'
+                  checked={translateNames}
+                  disabled={running}
+                  onCheckedChange={setTranslateNames}
+                />
+                {t('batch.translateNames')}
+              </label>
+              <label
                 title={t('batch.translateLastHint')}
                 className='me-2 flex cursor-pointer items-center gap-2'
               >
@@ -353,12 +370,7 @@ export function BatchPage() {
                 onKeyDown={(event) => moveCardFocus(event, 'input:enabled')}
               >
                 {chapters.map((chapter) => (
-                  <BatchCard
-                    key={chapter.path}
-                    chapter={chapter}
-                    busy={!!busy}
-                    onSelect={(checked, range) => pick(chapter.path, checked, range)}
-                  />
+                  <BatchCard key={chapter.path} chapter={chapter} busy={!!busy} onSelect={pick} />
                 ))}
               </div>
             )}

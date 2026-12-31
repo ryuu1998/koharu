@@ -1,18 +1,23 @@
 //! A project's translation from one page to the next: the history its
 //! earlier pages make, and how much of it the model has room for.
 
-use std::{collections::HashMap, sync::Arc};
+use std::{collections::HashMap, sync::Arc, time::Duration};
 
 use icu_locale_core::LanguageIdentifier;
 use koharu_llm::rig::{
-    completion::{Message, Usage},
-    driver::DynModel,
+    completion::{Message, Reasoning, Usage},
+    driver::{DynModel, StallPolicy},
     operation::Completion,
 };
 use koharu_scene::{PageId, Project, ProjectId};
 use tokio::sync::{Mutex, OwnedMutexGuard};
 
 use super::{TranslatorConfig, model, turn};
+
+/// How long a hosted model may say nothing before its page fails: one that
+/// answers a page takes a few seconds, and one that went quiet held the last
+/// page of a chapter for minutes.
+pub(super) const SILENCE: StallPolicy = StallPolicy::new(Duration::from_secs(30));
 
 /// A user message of the history and the model's answer to it: an earlier
 /// page's texts that have a translation, and those translations as the project
@@ -98,19 +103,27 @@ pub(crate) struct Conversation {
 }
 
 impl Conversation {
-    /// The hosted model `config` names, connected for its first page.
+    /// The hosted model `config` names, connected for its first page, which
+    /// `SILENCE` cuts off unless it's a server of the user's own or was asked
+    /// to reason, as either can be quiet for longer and still answer.
     pub(super) async fn hosted(
         &mut self,
         config: &TranslatorConfig,
     ) -> anyhow::Result<DynModel<Completion>> {
-        if let Some((reference, model)) = &self.hosted
-            && *reference == config.model
-        {
-            return Ok(model.clone());
-        }
-        let model = model::load(&config.model, config.vision).await?;
-        self.hosted = Some((config.model.clone(), model.clone()));
-        Ok(model)
+        let model = match &self.hosted {
+            Some((reference, model)) if *reference == config.model => model.clone(),
+            _ => {
+                let model = model::load(&config.model, config.vision).await?;
+                self.hosted = Some((config.model.clone(), model.clone()));
+                model
+            }
+        };
+        let vendor = config.model.split('/').next().unwrap_or_default();
+        let reasons = !matches!(config.reasoning, None | Some(Reasoning::Off));
+        Ok(match reasons || koharu_llm::own_server(vendor) {
+            true => model,
+            false => model.layer(SILENCE),
+        })
     }
 
     /// The newest of `history` to send beside what rig estimates at `asked`

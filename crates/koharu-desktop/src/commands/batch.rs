@@ -46,6 +46,9 @@ pub struct BatchRequest {
     /// Whether a chapter is translated only after its other stages, with no
     /// other model loaded, so a larger local one fits.
     pub translate_last: bool,
+    /// Whether a chapter's archive is named in the language it's translated
+    /// into.
+    pub translate_names: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Type)]
@@ -153,6 +156,8 @@ struct Work {
     version: (u64, Option<SystemTime>),
     /// The language it's translated into, as BCP 47.
     target: String,
+    /// Its name in that language, once asked for.
+    title: Option<String>,
 }
 
 impl Work {
@@ -169,6 +174,7 @@ impl Work {
             staging: tempfile::tempdir().context("create batch render staging")?,
             version,
             target,
+            title: None,
         })
     }
 
@@ -216,6 +222,7 @@ struct Control {
 struct BatchRun {
     id: String,
     translate_last: bool,
+    translate_names: bool,
     queue: Mutex<Queue>,
     control: Mutex<Control>,
     stopped: Arc<AtomicBool>,
@@ -302,6 +309,7 @@ pub async fn process_batch(
     let run = Arc::new(BatchRun {
         id: request.id,
         translate_last: request.translate_last,
+        translate_names: request.translate_names,
         queue: Mutex::new(queue),
         control: Mutex::new(Control::default()),
         stopped: Arc::new(AtomicBool::new(false)),
@@ -353,13 +361,10 @@ pub async fn process_batch(
         let result = run_chapter(&app, &run, &state, &entry, request.jpeg_quality).await;
         let stopped = run.stopped.load(Ordering::Acquire);
         match result {
-            Ok(()) if !stopped => {
+            Ok(output) if !stopped => {
                 report.completed += 1;
                 report.failures.retain(|failure| failure.chapter != path);
-                run.tell(BatchEvent::ChapterFinished {
-                    path,
-                    output: entry.output,
-                });
+                run.tell(BatchEvent::ChapterFinished { path, output });
                 run.queue.lock().finish(false);
             }
             _ if stopped => {
@@ -380,7 +385,7 @@ pub async fn process_batch(
                 });
                 run.queue.lock().finish(true);
             }
-            Ok(()) => unreachable!(),
+            Ok(_) => unreachable!(),
         }
     }
     report
@@ -394,14 +399,14 @@ pub async fn process_batch(
 }
 
 /// Translates and exports a chapter, from where it got to if it was tried
-/// before.
+/// before, and gives its archive's path.
 async fn run_chapter(
     app: &App,
     batch: &Arc<BatchRun>,
     state: &BatchState,
     entry: &WorkItem,
     quality: u8,
-) -> Result<()> {
+) -> Result<PathBuf> {
     let config = koharu_config::get::<PipelineConfig>()?;
     let target = config.translator.target.to_string();
     let kept = state.unfinished.lock().remove(&entry.path);
@@ -438,13 +443,40 @@ async fn run_chapter(
     if result.is_ok() {
         result = match attempt.failure() {
             Some(failure) => Err(failure),
-            None => export(batch, &work, entry).await,
+            None => {
+                if batch.translate_names && work.title.is_none() && batch.ready().await {
+                    work.title = title(app, batch, entry, config).await;
+                }
+                export(batch, &work, entry).await
+            }
         };
     }
-    if result.is_err() {
+    if let Err(error) = result {
         state.unfinished.lock().insert(entry.path.clone(), work);
+        return Err(error);
     }
-    result
+    Ok(match &work.title {
+        Some(title) => batch.queue.lock().rename(&entry.output, title),
+        None => entry.output.clone(),
+    })
+}
+
+/// The chapter's name translated, or none if that failed: the chapter then
+/// keeps its own rather than going without its pages.
+async fn title(
+    app: &App,
+    batch: &BatchRun,
+    entry: &WorkItem,
+    config: PipelineConfig,
+) -> Option<String> {
+    let name = entry.path.file_stem()?.to_string_lossy().into_owned();
+    let title = app.pipeline.title(name, config).await;
+    if batch.translate_last {
+        app.pipeline.unload_idle();
+    }
+    title
+        .inspect_err(|error| tracing::warn!("a chapter's name wasn't translated: {error:#}"))
+        .ok()
 }
 
 /// One try at a chapter.

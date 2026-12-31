@@ -56,6 +56,12 @@ pub(crate) enum Command {
     /// The settings changed: unload what nothing uses now.
     Settle,
     Close(ProjectId),
+    /// Translates a chapter's file name.
+    Title(
+        String,
+        Box<PipelineConfig>,
+        oneshot::Sender<anyhow::Result<String>>,
+    ),
 }
 
 /// How a run is asked for, as BigQuery runs a job interactive or batch: an
@@ -198,6 +204,13 @@ impl Scheduler {
                 .run(Turn::Upkeep, |models| models.retain(&HashSet::new())),
             Command::Settle => self.settle(),
             Command::Close(project) => self.conversations.close(project),
+            Command::Title(title, config, translated) => {
+                let gpu = self.gpu.clone();
+                tokio::spawn(async move {
+                    let title = stages::translate::title(&gpu, &config, title).await;
+                    let _ = translated.send(title);
+                });
+            }
         }
     }
 

@@ -142,6 +142,14 @@ impl Pipeline {
         self.send(Command::UnloadIdle);
     }
 
+    /// `title`, a chapter's file name without its extension, translated with
+    /// `config`'s translator.
+    pub async fn title(&self, title: String, config: PipelineConfig) -> anyhow::Result<String> {
+        let (sender, receiver) = oneshot::channel();
+        self.send(Command::Title(title, Box::new(config), sender));
+        receiver.await?
+    }
+
     /// Forgets the translation conversation of a project that closed.
     pub fn close(&self, project: ProjectId) {
         self.send(Command::Close(project));

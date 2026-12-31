@@ -26,7 +26,7 @@ export function BatchStageProgress({ path }: { path: string | undefined }) {
 
   return (
     <div
-      className='flex shrink-0 flex-col gap-2.5 border-t border-border/70 px-4 py-4'
+      className='flex shrink-0 flex-col gap-3 border-t border-border/70 px-4 py-4'
       aria-label={t('batch.stageProgress')}
     >
       {([...pipelineStages, 'rendering'] as const).map((stage) => {
@@ -39,32 +39,31 @@ export function BatchStageProgress({ path }: { path: string | undefined }) {
         const name = t(stage === 'rendering' ? 'batch.rendering' : `phase.${stage}`)
         const active = current && !paused && stage !== 'rendering' ? (activity[stage] ?? 0) : 0
         return (
-          <div
-            key={stage}
-            className='grid grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)_auto] items-center gap-x-3 text-xs'
-          >
-            <span
-              className='truncate'
-              title={
-                stage === 'translate' && !translateLast ? t('batch.cloudContextHint') : undefined
-              }
-            >
-              {name}
-            </span>
+          <div key={stage} className='flex flex-col gap-1.5 text-xs'>
+            <div className='flex items-baseline gap-2'>
+              <span
+                className='min-w-0 flex-1 truncate'
+                title={
+                  stage === 'translate' && !translateLast ? t('batch.cloudContextHint') : undefined
+                }
+              >
+                {name}
+              </span>
+              {active > 0 && (
+                <span className='shrink-0 text-primary' role='status'>
+                  {t('batch.activePages', { count: active })}
+                </span>
+              )}
+              <span className='min-w-12 shrink-0 text-end text-muted-foreground tabular-nums'>
+                {count}/{total}
+              </span>
+            </div>
             <Progress
               value={total ? (count / total) * 100 : 0}
               aria-label={name}
               aria-valuetext={t('batch.pageProgress', { count, total })}
               className='[&_[data-slot=progress-track]]:h-1.5'
             />
-            <span className='min-w-12 text-end text-muted-foreground tabular-nums'>
-              {count}/{total}
-            </span>
-            {active > 0 && (
-              <span className='col-span-3 text-[11px] text-primary' role='status'>
-                {t('batch.activePages', { count: active })}
-              </span>
-            )}
           </div>
         )
       })}

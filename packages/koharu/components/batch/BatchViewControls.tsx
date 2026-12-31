@@ -22,30 +22,31 @@ import { Slider } from '@koharu/ui/components/slider'
 
 export function BatchSelectAll({ busy }: { busy: boolean }) {
   const { t } = useTranslation()
-  const { source, selected, exported, statuses, running, sortBy, sortDescending, select } =
-    useBatchStore()
+  const source = useBatchStore((s) => s.source)
+  const selected = useBatchStore((s) => s.selected)
+  const exported = useBatchStore((s) => s.exported)
+  const running = useBatchStore((s) => s.running)
   const pending = source?.chapters.filter((c) => !c.error && !exported[c.path]) ?? []
   const allSelected = pending.length > 0 && pending.every((c) => selected.includes(c.path))
   return (
     <Button
       variant='outline'
       disabled={busy || !pending.length || (running && allSelected)}
-      onClick={() =>
-        void select(
-          allSelected
-            ? []
-            : [
-                ...selected,
-                ...sortBatchChapters(pending, sortBy, sortDescending, {
-                  statuses,
-                  exported,
-                  selected,
-                })
-                  .filter((c) => !selected.includes(c.path))
-                  .map((c) => c.path),
-              ],
-        ).catch(() => undefined)
-      }
+      onClick={() => {
+        const state = useBatchStore.getState()
+        void state
+          .select(
+            allSelected
+              ? []
+              : [
+                  ...selected,
+                  ...sortBatchChapters(pending, state.sortBy, state.sortDescending, state)
+                    .filter((c) => !selected.includes(c.path))
+                    .map((c) => c.path),
+                ],
+          )
+          .catch(() => undefined)
+      }}
     >
       {t(running ? 'batch.addRemaining' : allSelected ? 'batch.deselectAll' : 'batch.selectAll')}
     </Button>

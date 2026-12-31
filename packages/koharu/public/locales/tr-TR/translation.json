@@ -150,7 +150,9 @@
     "addCount_other": "Add {{count}} chapters",
     "cloudContextHint": "Hosted Batch translations can run in parallel; each page is translated independently without previous-page conversation history.",
     "translateLast": "Çeviriyi sona bırak",
-    "translateLastHint": "Önce bölümün diğer tüm adımlarını bitirir, ardından yalnızca çeviri modelini yükler; böylece daha büyük bir yerel model sığar. Modeli Ayarlar'dan seçin."
+    "translateLastHint": "Önce bölümün diğer tüm adımlarını bitirir, ardından yalnızca çeviri modelini yükler; böylece daha büyük bir yerel model sığar. Modeli Ayarlar'dan seçin.",
+    "translateNames": "Adları çevir",
+    "translateNamesHint": "Çevrilen her bölümün dosyasını hedef dilde adlandırır. Sanatçı, grup ve etkinlik adları okunduğu gibi Latin harfleriyle yazılır."
   },
   "canvas": {
     "empty": "Başlamak için bir sayfa seçin.",

@@ -27,6 +27,8 @@
     background: var(--surface-well);
     box-shadow: 0 0 0 1px var(--border);
     transition: box-shadow 120ms;
+    /* Covers out of view aren't drawn; their shape comes from the ratio alone. */
+    content-visibility: auto;
   }
 
   .batch-card-cover > img {
@@ -158,10 +160,5 @@
 @media (prefers-reduced-motion: no-preference) {
   .batch-queue-item:not([data-dragging='true']) {
     transition: transform 400ms cubic-bezier(0.22, 0.8, 0.22, 1) !important;
-  }
-  .batch-queue-cover {
-    transition:
-      width 400ms cubic-bezier(0.22, 0.8, 0.22, 1),
-      height 400ms cubic-bezier(0.22, 0.8, 0.22, 1) !important;
   }
 }
