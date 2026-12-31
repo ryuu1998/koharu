@@ -9,6 +9,7 @@ use std::{
     sync::Arc,
 };
 
+use koharu_runtime::{Awake, keep_awake};
 use koharu_scene::{Content, LayerId, PageId, Project, ProjectId, Session};
 use parking_lot::Mutex;
 use petgraph::stable_graph::{NodeIndex, StableDiGraph};
@@ -19,9 +20,6 @@ use crate::{Error, PipelineConfig, Result, RunId, Stage, Target, stages::inpaint
 
 pub(crate) struct Run {
     pub(super) id: RunId,
-    pub(super) paused: bool,
-    pub(super) pause_waiters: Vec<tokio::sync::oneshot::Sender<bool>>,
-    pub(super) independent_translation: bool,
     pub(super) mode: Mode,
     pub(super) session: Arc<Mutex<Session>>,
     pub(super) project: ProjectId,
@@ -29,6 +27,7 @@ pub(crate) struct Run {
     pub(super) area: Option<Arc<AreaWork>>,
     pub(super) graph: StableDiGraph<Job, ()>,
     pub(super) cancel: CancellationToken,
+    _awake: Awake,
 }
 
 pub(super) struct Job {
@@ -103,7 +102,12 @@ impl Plan {
                     area: None,
                 }
             }
-            Target::Area { page, area, prompt } => {
+            Target::Area {
+                page,
+                area,
+                prompt,
+                onto,
+            } => {
                 if stages.iter().ne([Stage::Inpaint].iter()) {
                     return Err(Error::invalid("an area takes inpainting only"));
                 }
@@ -126,6 +130,7 @@ impl Plan {
                     area: Some(Arc::new(AreaWork {
                         area: area.clone(),
                         prompt: prompt.map(str::to_owned),
+                        onto: *onto,
                     })),
                 }
             }
@@ -141,7 +146,6 @@ impl Run {
         config: PipelineConfig,
         plan: Plan,
         stages: &BTreeSet<Stage>,
-        independent_translation: bool,
     ) -> Self {
         let mut graph = StableDiGraph::new();
         let mut translated = None;
@@ -168,16 +172,13 @@ impl Run {
                 if let Some(&recognize) = jobs.get(&Stage::Recognize) {
                     graph.add_edge(recognize, translate, ());
                 }
-                if !independent_translation && let Some(before) = translated.replace(translate) {
+                if let Some(before) = translated.replace(translate) {
                     graph.add_edge(before, translate, ());
                 }
             }
         }
         Self {
             id,
-            paused: false,
-            pause_waiters: Vec::new(),
-            independent_translation,
             mode: plan.mode,
             session,
             project,
@@ -185,6 +186,7 @@ impl Run {
             area: plan.area,
             graph,
             cancel: CancellationToken::new(),
+            _awake: keep_awake(),
         }
     }
 }
@@ -196,13 +198,14 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::Area;
+    use crate::{Area, Onto};
 
     /// A project of two pages, the second holding one block, in a folder
     /// removed with it.
     fn project() -> anyhow::Result<(tempfile::TempDir, Session, PageId, LayerId)> {
         let dir = tempfile::tempdir()?;
-        let mut session = Session::create(dir.path().join("test.khr"))?;
+        let mut session =
+            Session::create(dir.path().join("test.khr"), koharu_scene::Meta::default())?;
         let ops = [
             json!({"op": "add_page", "index": 0, "size": {"width": 100, "height": 100}}),
             json!({"op": "add_page", "id": "$p", "index": 1, "size": {"width": 100, "height": 100}}),
@@ -253,6 +256,7 @@ mod tests {
                 pixels: vec![255, 0],
             },
             prompt: None,
+            onto: Onto::New,
         };
         assert!(Plan::new(&project, &area, &stages(&[Stage::Translate])).is_err());
         assert!(Plan::new(&project, &area, &stages(&[Stage::Inpaint])).is_ok());
@@ -292,7 +296,6 @@ mod tests {
             PipelineConfig::default(),
             plan,
             &stages,
-            false,
         );
         assert_eq!(ready(&run), [(0, Stage::Detect), (1, Stage::Detect)]);
         finish(&mut run, 1, Stage::Detect);
@@ -303,30 +306,6 @@ mod tests {
         assert_eq!(ready(&run), [(0, Stage::Translate)]);
         finish(&mut run, 0, Stage::Translate);
         assert_eq!(ready(&run), [(1, Stage::Translate)]);
-        Ok(())
-    }
-
-    #[test]
-    fn independent_batch_translation_can_start_without_the_previous_page() -> anyhow::Result<()> {
-        let (_dir, session, ..) = project()?;
-        let project = session.project();
-        let stages = stages(&[Stage::Detect, Stage::Recognize, Stage::Translate]);
-        let plan = Plan::new(&project, &Target::Project, &stages)?;
-        let mut run = Run::new(
-            RunId(0),
-            Arc::new(Mutex::new(session)),
-            project.id(),
-            PipelineConfig::default(),
-            plan,
-            &stages,
-            true,
-        );
-        finish(&mut run, 1, Stage::Detect);
-        finish(&mut run, 1, Stage::Recognize);
-        assert!(ready(&run).contains(&(1, Stage::Translate)));
-        finish(&mut run, 0, Stage::Detect);
-        finish(&mut run, 0, Stage::Recognize);
-        assert!(ready(&run).contains(&(0, Stage::Translate)));
         Ok(())
     }
 }

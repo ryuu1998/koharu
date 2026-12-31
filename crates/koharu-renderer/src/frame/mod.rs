@@ -5,8 +5,9 @@ use std::{fmt, sync::Arc};
 
 use anyhow::Result;
 use image::RgbaImage;
-use koharu_scene::{Blend, LayerId, MaskMode, Offset, PageId, Revision};
-use kurbo::{Affine, Rect, Shape as _};
+use koharu_scene::{Blend, LayerId, MaskMode, Offset, PageId, Projection, Revision};
+use kurbo::{Affine, Point, Rect, Shape as _};
+use vello_gpu::ResetOptions;
 
 use crate::{Drawing, Gpu, pixels::check_size, text::ResolvedText};
 
@@ -14,6 +15,12 @@ mod paint;
 mod tree;
 
 pub(crate) use self::tree::{Content, MaskNode, Node, ShapeVector};
+
+/// The longest side a raster draws in one piece, in pixels. vello_gpu's layer
+/// textures grow to the largest layer drawn and stay that large, so a layer
+/// across a large page, drawn whole, would hold that much of the GPU the
+/// models use until Koharu closes.
+const PIECE: u32 = 4096;
 
 /// A page at one revision, immutable and cheap to clone.
 #[derive(Clone)]
@@ -65,6 +72,19 @@ impl<'a> Drawn<'a> {
         self.node.bounds
     }
 
+    /// Whether a raster, an image, or a clean-up has a pixel at `at`, in page
+    /// pixels, its masks aside.
+    #[must_use]
+    pub fn paints(&self, at: Point) -> bool {
+        match &self.node.content {
+            Some((Content::Pixels(pixels), map)) => map
+                .inverse()
+                .and_then(|inverse| inverse.map(at))
+                .is_some_and(|own| pixels.paints(own)),
+            _ => false,
+        }
+    }
+
     /// For a text layer or a translation, the laid-out runs.
     #[must_use]
     pub fn text(&self) -> Option<&'a ResolvedText> {
@@ -90,14 +110,14 @@ impl<'a> Drawn<'a> {
         let node = self.node;
         self.frame.with(
             node.bounds.map_or(Rect::ZERO, Rect::expand),
-            Node {
+            vec![Node {
                 visible: true,
                 opacity: 1.0,
                 blend: Blend::Normal,
                 strokes,
                 masks: Vec::new(),
                 ..node.clone()
-            },
+            }],
         )
     }
 
@@ -125,7 +145,7 @@ impl<'a> Drawn<'a> {
         };
         Some(self.frame.with(
             area,
-            Node {
+            vec![Node {
                 masks: node.masks.clone(),
                 bounds: Some(area),
                 ..Node::new(
@@ -133,10 +153,10 @@ impl<'a> Drawn<'a> {
                     true,
                     Some((
                         Content::Coverage(Arc::new(area.to_path(0.0))),
-                        Affine::IDENTITY,
+                        Affine::IDENTITY.into(),
                     )),
                 )
-            },
+            }],
         ))
     }
 }
@@ -251,21 +271,157 @@ impl Frame {
                 })
                 .collect()
         }
-        Self(Arc::new(FrameData {
-            page: self.0.page,
-            revision: self.0.revision.clone(),
-            area: self.0.area,
-            nodes: keep(&self.0.nodes, layers),
-        }))
+        self.with(self.0.area, keep(&self.0.nodes, layers))
     }
 
-    /// A frame of this page drawing only `node` over `area`.
-    fn with(&self, area: Rect, node: Node) -> Self {
+    /// The same frame without its lettering: each text layer and each block's
+    /// translation, as Clip Studio Paint's tools that refer to other layers
+    /// can leave out text layers. What reads the page this way, a clean-up or
+    /// a tool, doesn't bake in lettering that changes after.
+    #[must_use]
+    pub fn unlettered(&self) -> Frame {
+        self.drawing(|node| node.text().is_none())
+    }
+
+    /// The same frame with only its lettering.
+    #[must_use]
+    pub fn lettering(&self) -> Frame {
+        self.drawing(|node| node.content.is_none() || node.text().is_some())
+    }
+
+    /// The same frame with the nodes `kept` keeps, a node going with the one
+    /// that holds it.
+    fn drawing(&self, kept: impl Fn(&Node) -> bool) -> Frame {
+        fn keep(nodes: &[Node], kept: &impl Fn(&Node) -> bool) -> Vec<Node> {
+            nodes
+                .iter()
+                .filter(|node| kept(node))
+                .map(|node| Node {
+                    children: keep(&node.children, kept),
+                    ..node.clone()
+                })
+                .collect()
+        }
+        self.with(self.0.area, keep(&self.0.nodes, &kept))
+    }
+
+    /// Who takes a stroke that covers the page pixels `rect` as `coverage`
+    /// says, for it to show under the lettering: each layer drawing there,
+    /// topmost first, a block's clean-up among them, with its part of the
+    /// coverage, and last `bottom`, the page's bottom raster if it has one,
+    /// with the part only the scan shows at. A layer takes the stroke
+    /// wherever it draws, and where it isn't opaque what's under it takes it
+    /// too, so a soft edge or a half-open mask leaves no seam.
+    pub fn shares(
+        &self,
+        rect: koharu_scene::Rect,
+        coverage: &[u8],
+        bottom: Option<LayerId>,
+    ) -> Result<Vec<(Option<LayerId>, Vec<u8>)>> {
+        let area = Rect::from(rect);
+        let pictures: Vec<LayerId> = self
+            .layers()
+            .filter(|drawn| drawn.visible() && drawn.text().is_none())
+            .filter(|drawn| drawn.node.content.is_some())
+            .filter(|drawn| drawn.bounds().is_some_and(|bounds| bounds.overlaps(area)))
+            .filter_map(|drawn| drawn.layer())
+            .filter(|&layer| Some(layer) != bottom)
+            .collect();
+        let mut left = coverage.to_vec();
+        let mut shares = Vec::new();
+        for &layer in pictures.iter().rev() {
+            let alone = self
+                .drawing(|node| node.content.is_none() || node.layer == Some(layer))
+                .rasterize_rect(area)?;
+            let mut share = left.clone();
+            for ((share, left), pixel) in share.iter_mut().zip(&mut left).zip(alone.pixels()) {
+                match pixel.0[3] {
+                    0 => *share = 0,
+                    u8::MAX => *left = 0,
+                    _ => {}
+                }
+            }
+            shares.push((Some(layer), share));
+        }
+        shares.push((bottom, left));
+        shares.retain(|(_, share)| share.iter().any(|&covered| covered > 0));
+        Ok(shares)
+    }
+
+    /// The same frame with only what draws over `layer`: what follows it in
+    /// the page's order, in the groups holding it too, as a block's
+    /// translation follows its clean-up. A stroke painted into `layer` shows
+    /// under it. Nothing when the frame doesn't draw `layer`.
+    #[must_use]
+    pub fn above(&self, layer: LayerId) -> Frame {
+        /// `nodes` once `passed`, else what follows `layer` among them. A
+        /// node holding `layer` is a group, which draws only its children.
+        fn keep(nodes: &[Node], layer: LayerId, passed: &mut bool) -> Vec<Node> {
+            let mut kept = Vec::new();
+            for node in nodes {
+                if *passed {
+                    kept.push(node.clone());
+                } else if node.layer == Some(layer) {
+                    *passed = true;
+                } else {
+                    let children = keep(&node.children, layer, passed);
+                    if *passed {
+                        kept.push(Node {
+                            children,
+                            ..node.clone()
+                        });
+                    }
+                }
+            }
+            kept
+        }
+        self.with(self.0.area, keep(&self.0.nodes, layer, &mut false))
+    }
+
+    /// The same frame with what each node draws carried along `by`, a map
+    /// in page space, as a drag previews it: a text through any map, and
+    /// anything else through an affine. Masks stay where they are, as a
+    /// layer's own drawing has none. Its area is the box of what it then
+    /// draws.
+    #[must_use]
+    pub fn transformed(&self, by: Projection) -> Frame {
+        fn carry(nodes: &[Node], by: Projection) -> Vec<Node> {
+            nodes
+                .iter()
+                .map(|node| {
+                    let children = carry(&node.children, by);
+                    let content =
+                        (node.content.as_ref()).map(|(content, map)| (content.clone(), by * *map));
+                    let bounds = match &content {
+                        Some((content, map)) => content.bounds(*map),
+                        None => children
+                            .iter()
+                            .filter_map(|child| child.bounds)
+                            .reduce(|a, b| a.union(b)),
+                    };
+                    Node {
+                        content,
+                        children,
+                        bounds,
+                        ..node.clone()
+                    }
+                })
+                .collect()
+        }
+        let nodes = carry(&self.0.nodes, by);
+        let area = (nodes.iter().filter_map(|node| node.bounds))
+            .reduce(|a, b| a.union(b))
+            .map_or(Rect::ZERO, Rect::expand);
+        self.with(area, nodes)
+    }
+
+    /// A frame of this page drawing `nodes` over `area`.
+    fn with(&self, area: Rect, nodes: Vec<Node>) -> Self {
         Self(Arc::new(FrameData {
             page: self.0.page,
             revision: self.0.revision.clone(),
             area,
-            nodes: vec![node],
+            nodes,
         }))
     }
 
@@ -282,35 +438,52 @@ impl Frame {
     }
 
     /// `rect`, in page pixels, drawn at one output pixel per page pixel, its
-    /// corner rounded down to a whole pixel: in pieces when it's larger than
-    /// the GPU's largest texture.
+    /// corner rounded down to a whole pixel.
     pub fn rasterize_rect(&self, rect: Rect) -> Result<RgbaImage> {
         let (width, height) = (rect.width().ceil() as u32, rect.height().ceil() as u32);
         // What draws nothing, such as a block with no clean-up, is empty.
         if width == 0 || height == 0 {
             return Ok(RgbaImage::new(width, height));
         }
+        let corner = Affine::translate((-rect.x0.floor(), -rect.y0.floor()));
+        self.draw(corner, width, height)
+    }
+
+    /// The frame's area drawn at `width`×`height` pixels, as a thumbnail is.
+    pub fn rasterize_scaled(&self, width: u32, height: u32) -> Result<RgbaImage> {
+        let area = self.area();
+        let (x, y) = (
+            f64::from(width) / area.width(),
+            f64::from(height) / area.height(),
+        );
+        let corner = Affine::translate((-area.x0, -area.y0));
+        self.draw(Affine::scale_non_uniform(x, y) * corner, width, height)
+    }
+
+    /// The frame drawn through `to_output`, from page pixels to output pixels,
+    /// onto a `width`×`height` image: in pieces when it's larger than `PIECE`
+    /// or the GPU's largest texture.
+    fn draw(&self, to_output: Affine, width: u32, height: u32) -> Result<RgbaImage> {
         check_size(width, height)?;
         let gpu = Gpu::get()?;
-        let side = gpu.largest_texture();
-        let (x0, y0) = (rect.x0.floor(), rect.y0.floor());
-        let piece = |left: u32, top: u32| {
-            let (width, height) = (side.min(width - left), side.min(height - top));
-            let mut drawing = gpu.drawing(width as u16, height as u16);
-            self.paint(
-                Affine::translate((-(x0 + f64::from(left)), -(y0 + f64::from(top)))),
-                Rect::new(0.0, 0.0, f64::from(width), f64::from(height)),
-                &mut drawing,
-            )?;
-            drawing.read()
-        };
-        if width <= side && height <= side {
-            return piece(0, 0);
-        }
+        let side = PIECE.min(gpu.largest_texture());
         let mut image = RgbaImage::new(width, height);
+        // One drawing for all the pieces, so an image past `TEXTURE_BYTES`,
+        // which isn't kept, uploads once.
+        let mut drawing = gpu.drawing(side as u16, side as u16);
         for top in (0..height).step_by(side as usize) {
             for left in (0..width).step_by(side as usize) {
-                image::imageops::replace(&mut image, &piece(left, top)?, left.into(), top.into());
+                let (width, height) = (side.min(width - left), side.min(height - top));
+                drawing.scene.reset_with(ResetOptions {
+                    size: Some((width as u16, height as u16)),
+                    shrink: false,
+                });
+                self.paint(
+                    Affine::translate((-f64::from(left), -f64::from(top))) * to_output,
+                    Rect::new(0.0, 0.0, f64::from(width), f64::from(height)),
+                    &mut drawing,
+                )?;
+                drawing.read_into(&mut image, left, top)?;
             }
         }
         Ok(image)
@@ -323,7 +496,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::{Renderer, RendererConfig};
+    use crate::Renderer;
 
     /// A view puts each page pixel at its output pixels, zoomed in on part of
     /// the page or out to all of it, where a raster draws from a halved
@@ -332,7 +505,9 @@ mod tests {
     fn a_view_maps_page_pixels_to_its_output() {
         // A white raster under a red square from (256, 256) to (512, 512).
         let dir = tempfile::tempdir().expect("a temporary directory");
-        let mut session = Session::create(dir.path().join("test.khr")).expect("a project");
+        let mut session =
+            Session::create(dir.path().join("test.khr"), koharu_scene::Meta::default())
+                .expect("a project");
         let ops = vec![
             json!({"op": "add_page", "id": "$page", "index": 0, "size": {"width": 1024, "height": 1024}}),
             json!({"op": "add_layer", "id": "$paper", "page": "$page", "index": 0, "layer": {"kind": "raster"}}),
@@ -360,7 +535,7 @@ mod tests {
                 ops,
             })
             .expect("an edit");
-        let renderer = Renderer::new(RendererConfig::default());
+        let renderer = Renderer::new();
         let Ok(gpu) = Gpu::get() else {
             eprintln!("skipped without a GPU");
             return;
@@ -399,13 +574,100 @@ mod tests {
         assert_eq!((at(32, 32), at(96, 96), at(200, 200)), (WHITE, RED, WHITE));
     }
 
+    /// A layer wider than vello_gpu allows its textures by default, 4096
+    /// pixels, draws in a view that wide, as on a 5K screen, and the same in
+    /// a raster's pieces.
+    #[test]
+    fn a_layer_past_vello_gpus_default_texture_size_draws() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let mut session =
+            Session::create(dir.path().join("test.khr"), koharu_scene::Meta::default())
+                .expect("a project");
+        let ops = vec![
+            json!({"op": "add_page", "id": "$page", "index": 0, "size": {"width": 5000, "height": 16}}),
+            json!({"op": "add_layer", "page": "$page", "index": 0, "layer": {
+                "kind": "shape", "path": "M0 0 H5000 V16 H0 Z", "fill": [1.0, 0.0, 0.0, 1.0],
+                "opacity": 0.5,
+            }}),
+        ];
+        let change = session
+            .apply(Edit {
+                label: "test".into(),
+                ops: ops
+                    .into_iter()
+                    .map(|op| serde_json::from_value(op).expect("an op"))
+                    .collect(),
+            })
+            .expect("an edit");
+        let Ok(gpu) = Gpu::get() else {
+            eprintln!("skipped without a GPU");
+            return;
+        };
+        let frame = Renderer::new()
+            .render(&session, change.pages.added[0])
+            .expect("a frame");
+        let mut drawing = gpu.drawing(5000, 16);
+        frame
+            .paint(Affine::IDENTITY, frame.area(), &mut drawing)
+            .expect("drawn");
+        let view = drawing.read().expect("a view's pixels");
+        let raster = frame.rasterize().expect("a raster's pixels").image;
+        assert!(view.pixels().all(|pixel| pixel.0 == [255, 0, 0, 128]));
+        assert!(raster == view, "a raster draws what a view does");
+    }
+
+    /// A page drawn smaller than it is stays opaque to its edges, though an
+    /// odd side's halved level reaches past them.
+    #[test]
+    fn a_page_drawn_smaller_is_opaque_to_its_edges() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let mut session =
+            Session::create(dir.path().join("test.khr"), koharu_scene::Meta::default())
+                .expect("a project");
+        let ops = vec![
+            json!({"op": "add_page", "id": "$page", "index": 0, "size": {"width": 1001, "height": 1025}}),
+            json!({"op": "add_layer", "id": "$paper", "page": "$page", "index": 0, "layer": {"kind": "raster"}}),
+        ];
+        let mut ops: Vec<Op> = ops
+            .into_iter()
+            .map(|op| serde_json::from_value(op).expect("an op"))
+            .collect();
+        ops.push(Op::WritePixels {
+            layer: Ref::try_from("$paper".to_owned()).expect("a label"),
+            rect: PixelRect {
+                x: 0,
+                y: 0,
+                width: 1001,
+                height: 1025,
+            },
+            pixels: vec![255; 1001 * 1025 * 4],
+        });
+        let change = session
+            .apply(Edit {
+                label: "test".into(),
+                ops,
+            })
+            .expect("an edit");
+        if Gpu::get().is_err() {
+            eprintln!("skipped without a GPU");
+            return;
+        }
+        let image = Renderer::new()
+            .render(&session, change.pages.added[0])
+            .and_then(|frame| frame.rasterize_scaled(250, 256))
+            .expect("pixels");
+        assert!(image.pixels().all(|pixel| pixel.0 == [255; 4]));
+    }
+
     /// The canvas draws a frame without the layers a move is dragging, so
     /// only their copy under the pointer shows.
     #[test]
     fn a_frame_without_a_layer_draws_what_is_under_it() {
         // A white raster under a red square from (16, 16) to (48, 48).
         let dir = tempfile::tempdir().expect("a temporary directory");
-        let mut session = Session::create(dir.path().join("test.khr")).expect("a project");
+        let mut session =
+            Session::create(dir.path().join("test.khr"), koharu_scene::Meta::default())
+                .expect("a project");
         let ops = vec![
             json!({"op": "add_page", "id": "$page", "index": 0, "size": {"width": 64, "height": 64}}),
             json!({"op": "add_layer", "id": "$paper", "page": "$page", "index": 0, "layer": {"kind": "raster"}}),
@@ -435,7 +697,7 @@ mod tests {
             .expect("an edit");
         let page = change.pages.added[0];
         let square = session.project().page(page).expect("the page").layers[1].id;
-        let renderer = Renderer::new(RendererConfig::default());
+        let renderer = Renderer::new();
         if Gpu::get().is_err() {
             eprintln!("skipped without a GPU");
             return;

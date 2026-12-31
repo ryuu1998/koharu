@@ -7,18 +7,18 @@ mod hosted;
 mod local;
 mod model;
 pub mod reasoning;
+mod reply;
 
 use anyhow::{Context as _, Result};
 use rig_core::{catalog::ModelSpec, driver::DynModel, operation::Completion};
 
-pub use context::Context;
-pub use hosted::{Endpoint, Providers, SignInPrompt, VENDORS, sign_in, sign_out};
+pub use context::{Context, compaction, estimate_tokens};
+pub use hosted::{Endpoint, Providers, SignInPrompt, VENDORS, connected, sign_in, sign_out};
 pub use local::{Local, Quantization, Sampling, Size, local};
 pub use model::answers;
-pub use rig_agent::agent::AgentBuilder;
+pub use rig_agent::{agent::AgentBuilder, completion::PromptError};
 /// rig, whose requests and streams every model here takes and gives.
 pub use rig_core as rig;
-pub use rig_memory::{CompactReason, SummaryPrompts};
 
 /// The vendor of the models Koharu runs itself, on llama.cpp.
 pub const KOHARU: &str = "koharu";
@@ -27,6 +27,9 @@ pub const KOHARU: &str = "koharu";
 /// pipeline tag names one. rig keeps models.dev's kinds there, such as
 /// `image` and `embedding`.
 pub const TRANSLATION: &str = "translation";
+
+/// The `details.kind` of a model trained only to read the text in an image.
+const OCR: &str = "ocr";
 
 /// The model `reference` names, `vendor/model` as rig's `ModelSpec::reference`
 /// writes it, its files fetched first for one of Koharu's own. One of those
@@ -39,7 +42,7 @@ pub async fn connect(reference: &str, size: Size) -> Result<DynModel<Completion>
         .with_context(|| format!("`{reference}` names no model: expected `vendor/model`"))?;
     match vendor {
         KOHARU => local::connect(id, size).await,
-        _ => hosted::connect(vendor, id),
+        _ => hosted::connect(vendor, id).await,
     }
 }
 

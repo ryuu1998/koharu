@@ -12,13 +12,14 @@ use std::{path::PathBuf, sync::Arc};
 
 use anyhow::{Context as _, Result, bail};
 use clap::Parser;
+use icu_locale_core::LanguageIdentifier;
 use image::{Rgba, RgbaImage};
 use koharu_llm::rig::completion::Effort;
 use koharu_pipeline::{
     Event, Inpainter, Outcome, Pipeline, PipelineConfig, Request, Stage, Target,
 };
 use koharu_renderer::{Renderer, RendererConfig};
-use koharu_scene::{Content, Edit, Hash, Op, Session, Tile};
+use koharu_scene::{Content, Edit, Hash, Meta, Op, Session, Tile};
 use parking_lot::Mutex;
 use tracing_subscriber::{
     EnvFilter,
@@ -48,6 +49,10 @@ struct Cli {
     /// The translation model, as a `vendor/model` reference.
     #[arg(long, value_name = "MODEL")]
     translator: Option<String>,
+
+    /// The language to translate into, as a BCP 47 tag such as `zh-Hans`.
+    #[arg(long, value_name = "LANGUAGE", value_parser = parse::<LanguageIdentifier>)]
+    target: Option<LanguageIdentifier>,
 
     /// Show the translation model each page beside its texts.
     #[arg(long)]
@@ -83,7 +88,13 @@ async fn main() -> Result<()> {
     if path.exists() {
         fs_err::remove_file(&path)?;
     }
-    let mut session = Session::create(&path)?;
+    // A new project takes Preferences' styles, as the app's does: here their
+    // defaults, the bundled fonts.
+    let mut meta = Meta::default();
+    for (kernel, faces) in RendererConfig::default().styles {
+        meta.styles.insert(kernel, faces.into_iter().collect());
+    }
+    let mut session = Session::create(&path, meta)?;
     let mut ops = Vec::new();
     for (index, file) in files.iter().enumerate() {
         let bytes = fs_err::read(file)?;
@@ -94,6 +105,8 @@ async fn main() -> Result<()> {
             index,
             size: None,
             background,
+            region: None,
+            name: None,
         });
     }
     session.apply(Edit {
@@ -106,6 +119,9 @@ async fn main() -> Result<()> {
     if let Some(translator) = cli.translator {
         config.translator.model = translator;
     }
+    if let Some(target) = cli.target {
+        config.translator.target = target;
+    }
     if let Some(inpainter) = cli.inpainter {
         config.inpainter.model = inpainter;
     }
@@ -116,7 +132,6 @@ async fn main() -> Result<()> {
     let request = Request {
         target: Target::Project,
         stages: cli.stages.into_iter().collect(),
-        translation_order: koharu_pipeline::TranslationOrder::Contextual,
         config: None,
     };
     let run = pipeline.run(Arc::clone(&session), request)?;
@@ -142,6 +157,9 @@ async fn main() -> Result<()> {
             Event::Finished { page, stage, .. } => {
                 println!("{elapsed:7.1}s page {} {stage} finished", number(page))
             }
+            Event::Failed { page, reason, .. } => {
+                println!("{elapsed:7.1}s page {} {reason}", number(page))
+            }
             Event::Ended {
                 run: ended,
                 outcome,
@@ -158,7 +176,7 @@ async fn main() -> Result<()> {
 
     let session = session.lock();
     let project = session.project();
-    let renderer = Renderer::new(RendererConfig::default());
+    let renderer = Renderer::new();
     for (page, file) in project.pages().zip(&files) {
         let background = page
             .background

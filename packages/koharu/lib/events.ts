@@ -1,11 +1,23 @@
 'use client'
 
-import { commands, events, type Change, type PageId } from '@koharu/ipc/protocol'
+import { commands, events, type Change, type Loading, type PageId } from '@koharu/ipc/protocol'
 import { toast } from '@koharu/ui/components/toast'
 
+import { useConversation } from './agent'
 import { toHex } from './color'
 import i18n from './i18n'
-import { pageKey, pagesKey, projectKey, queryClient, refresh, type ProjectView } from './queries'
+import {
+  pageKey,
+  pagesKey,
+  projectKey,
+  queryClient,
+  refresh,
+  showError,
+  textsKey,
+  thumbnailKey,
+  type ProjectView,
+} from './queries'
+import { altLabel } from './shortcuts'
 import {
   receiveCanvasSelection,
   receiveDownload,
@@ -36,6 +48,7 @@ export function hear(active: () => boolean): Promise<void> {
     listen(events.selectionBounds, (selectionBounds) =>
       useKoharuStore.setState({ selectionBounds }),
     ),
+    listen(events.fitScale, (fitScale) => useKoharuStore.setState({ fitScale })),
     listen(events.area, (area) => useKoharuStore.setState({ area })),
     listen(events.typing, (typing) => useKoharuStore.setState({ typing })),
     listen(events.color, (color) => receivePickedColor(toHex(color))),
@@ -43,11 +56,13 @@ export function hear(active: () => boolean): Promise<void> {
       const store = useKoharuStore.getState()
       store.setBrush({ ...store.brush, diameter })
     }),
+    listen(events.tool, (tool) => useKoharuStore.getState().setTool(tool)),
     listen(events.notice, (notice) =>
-      toast.add({ type: 'info', title: i18n.t(`canvas.notice.${notice}`) }),
+      toast.add({ type: 'info', title: i18n.t(`canvas.notice.${notice}`, { alt: altLabel }) }),
     ),
     listen(events.pipeline, receivePipeline),
     listen(events.download, receiveDownload),
+    listen(events.chapter, receiveChapter),
   ])
     .then(() => commands.getPipelineEvents())
     .then((runs) => {
@@ -55,20 +70,32 @@ export function hear(active: () => boolean): Promise<void> {
     })
 }
 
-/** Another project opened, or the open one closed: its selection starts empty. A project told
- * again, after changes the interface missed, is read again. */
+/** An extension's chapter loading into the open project went further, or failed. */
+function receiveChapter(loading: Loading): void {
+  useKoharuStore.setState({ loading })
+  if (loading.error) showError(i18n.t('reader.loadFailed'), loading.error)
+}
+
+/** Another project opened, or the open one closed: its selection and its conversation start empty,
+ * and no thumbnail is kept, since its pages' revisions aren't. A project told again, after changes
+ * the interface missed, is read again, its thumbnails and the texts Story and Find list too, and its pages'
+ * selection starts again from the page shown, as those changes may have taken selected pages away. */
 function receiveProject(name: string | null): void {
   const previous = queryClient.getQueryData<ProjectView | null>(projectKey)
+  const store = useKoharuStore.getState()
+  store.selectPages([])
   if (previous?.name !== name) {
-    const store = useKoharuStore.getState()
-    store.selectPages([])
     store.selectLayers([])
+    useConversation.setState(useConversation.getInitialState())
+    // A chapter loads only into the project that's open.
+    useKoharuStore.setState({ loading: null })
+    queryClient.removeQueries({ queryKey: thumbnailKey })
   }
   if (name === null) {
     queryClient.setQueryData(projectKey, null)
     queryClient.setQueryData(pageKey, null)
   } else {
-    void refresh(projectKey, pageKey).catch(() => undefined)
+    void refresh(projectKey, pageKey, pagesKey, textsKey, thumbnailKey).catch(() => undefined)
   }
 }
 
@@ -84,19 +111,37 @@ function receivePage(page: PageId | null): void {
   void refresh(projectKey, pageKey).catch(() => undefined)
 }
 
-/** An edit, undo, or redo, from whichever writer: the project and its shown page are read again,
- * and so are the pages Story lists, which a change to one of their layers doesn't name. */
+/** An edit, undo, or redo, from whichever writer: the pages it took away leave the selection, and
+ * the project and its shown page are read again, and so are the pages it names that Story lists, and
+ * the texts Find searches.
+ * The scene names every page whose layers, pixels, or styles changed. */
 function receiveChange(change: Change): void {
+  const { selectedPages, selectPages } = useKoharuStore.getState()
+  const kept = selectedPages.filter((page) => !change.pages.removed.includes(page))
+  if (kept.length < selectedPages.length) selectPages(kept)
+  const named = [...change.pages.added, ...change.pages.changed]
   queryClient.setQueryData<ProjectView | null>(projectKey, (project) =>
     project
       ? {
           ...project,
           history: change.history,
-          revisions: project.page
-            ? { ...project.revisions, [project.page]: change.revision }
-            : project.revisions,
+          revisions: {
+            ...project.revisions,
+            ...Object.fromEntries(named.map((page) => [page, change.revision])),
+          },
         }
       : project,
   )
-  void refresh(projectKey, pageKey, pagesKey).catch(() => undefined)
+  // Undo and redo bring a revision back, but not always its thumbnail: the desktop draws the page
+  // as it is when the read gets there, which can be after a later change.
+  queryClient.removeQueries({
+    queryKey: thumbnailKey,
+    type: 'inactive',
+    predicate: ({ queryKey }) => named.includes(queryKey[1] as PageId),
+  })
+  // A first read still under way may answer from before the change, and a refetch would join it
+  // rather than start again, so it's dropped first.
+  const texts = [textsKey, ...named.map((page) => [...pagesKey, page])]
+  for (const queryKey of texts) void queryClient.cancelQueries({ queryKey, exact: true })
+  void refresh(projectKey, pageKey, ...texts).catch(() => undefined)
 }

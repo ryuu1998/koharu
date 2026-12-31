@@ -1,16 +1,15 @@
 //! The commands the React interface calls.
 
-mod agent;
-pub(super) mod batch;
-mod batch_archive;
-mod batch_queue;
-mod batch_source;
+pub(crate) mod agent;
 mod canvas;
 #[cfg(debug_assertions)]
 mod debug;
 mod export;
 mod fonts;
-mod import;
+mod gallery;
+mod hardware;
+pub(crate) mod import;
+mod keyboard;
 mod pages;
 mod preferences;
 mod processing;
@@ -59,17 +58,6 @@ impl IpcResponse for Bytes {
 /// this one.
 pub fn handler() -> impl Fn(Invoke<CefRuntime>) -> bool + Send + Sync + 'static {
     let commands: fn(Invoke<CefRuntime>) -> bool = tauri::generate_handler![
-        batch::process_batch,
-        batch::append_batch,
-        batch::reorder_batch,
-        batch::remove_batch,
-        batch::retry_batch,
-        batch::pause_batch,
-        batch::resume_batch,
-        batch::stop_batch,
-        batch_source::browse_batch_source,
-        batch_source::browse_batch_output,
-        batch_source::get_batch_exports,
         project::list_projects,
         project::create,
         project::open,
@@ -80,6 +68,7 @@ pub fn handler() -> impl Fn(Invoke<CefRuntime>) -> bool + Send + Sync + 'static 
         pages::show,
         scene::query,
         scene::edit,
+        scene::preview,
         scene::undo,
         scene::redo,
         scene::go_to,
@@ -99,24 +88,44 @@ pub fn handler() -> impl Fn(Invoke<CefRuntime>) -> bool + Send + Sync + 'static 
         preferences::sign_in,
         preferences::stop_sign_in,
         preferences::sign_out,
+        gallery::list_sites,
+        gallery::search_site,
+        gallery::browse_site,
+        gallery::open_series,
+        gallery::get_cover,
+        gallery::sign_in_site,
+        gallery::sign_out_site,
+        gallery::get_account,
+        gallery::read_chapter,
         fonts::list_fonts,
         fonts::get_font_preview,
+        fonts::get_style_sample,
         import::import,
         export::export,
+        keyboard::get_keyboard,
+        hardware::get_hardware,
         canvas::set_viewport,
         canvas::set_tool,
         canvas::set_brush,
+        canvas::set_wand,
+        canvas::set_stamp,
         canvas::set_colors,
         canvas::set_story,
+        canvas::set_original,
+        canvas::set_rulers,
+        canvas::set_grid,
         canvas::style_typing,
+        canvas::preview_typing,
+        canvas::annotate_typing,
         canvas::fit,
         canvas::set_zoom,
+        canvas::reset_view,
         canvas::select,
+        canvas::reveal,
         canvas::nudge,
         processing::fill,
         canvas::deselect,
-        #[cfg(debug_assertions)]
-        debug::capture,
+        canvas::capture,
         #[cfg(debug_assertions)]
         debug::debug_pointer,
     ];
@@ -142,17 +151,6 @@ pub fn handler() -> impl Fn(Invoke<CefRuntime>) -> bool + Send + Sync + 'static 
 /// `handler`'s, but the debug build's own.
 pub fn bindings(types: &mut Types) -> Vec<Function> {
     specta::function::collect_functions![
-        batch::process_batch,
-        batch::append_batch,
-        batch::reorder_batch,
-        batch::remove_batch,
-        batch::retry_batch,
-        batch::pause_batch,
-        batch::resume_batch,
-        batch::stop_batch,
-        batch_source::browse_batch_source,
-        batch_source::browse_batch_output,
-        batch_source::get_batch_exports,
         project::list_projects,
         project::create,
         project::open,
@@ -163,6 +161,7 @@ pub fn bindings(types: &mut Types) -> Vec<Function> {
         pages::show,
         scene::query,
         scene::edit,
+        scene::preview,
         scene::undo,
         scene::redo,
         scene::go_to,
@@ -182,19 +181,40 @@ pub fn bindings(types: &mut Types) -> Vec<Function> {
         preferences::sign_in,
         preferences::stop_sign_in,
         preferences::sign_out,
+        gallery::list_sites,
+        gallery::search_site,
+        gallery::browse_site,
+        gallery::open_series,
+        gallery::get_cover,
+        gallery::sign_in_site,
+        gallery::sign_out_site,
+        gallery::get_account,
+        gallery::read_chapter,
         fonts::list_fonts,
         fonts::get_font_preview,
+        fonts::get_style_sample,
         import::import,
         export::export,
+        keyboard::get_keyboard,
+        hardware::get_hardware,
         canvas::set_viewport,
         canvas::set_tool,
         canvas::set_brush,
+        canvas::set_wand,
+        canvas::set_stamp,
         canvas::set_colors,
         canvas::set_story,
+        canvas::set_original,
+        canvas::set_rulers,
+        canvas::set_grid,
         canvas::style_typing,
+        canvas::preview_typing,
+        canvas::annotate_typing,
         canvas::fit,
         canvas::set_zoom,
+        canvas::reset_view,
         canvas::select,
+        canvas::reveal,
         canvas::nudge,
         processing::fill,
         canvas::deselect,

@@ -1,7 +1,7 @@
 //! Inference-only Hayai OCR network.
 //!
 //! Hayai architecture and generation implementation:
-//! https://huggingface.co/JustANormalTinkerer/hayai-ocr-v2.7-supernova/blob/f5f0f617f5148f760074f743e25576f381992c34/modeling_hayai.py
+//! https://huggingface.co/JustANormalTinkerer/hayai-ocr-v2.7-supernova/blob/b00317ed69fccee5f787187d913fcf8a96f37f65/modeling_hayai.py
 //! Upstream generates through `_FastEngine`, an inference copy of the
 //! modules' math with fused weights; this port follows the modules and
 //! `_reference_generate`, which compute the same result. Upstream skips the
@@ -490,7 +490,6 @@ impl VisionEmbeddings {
                 path / "position_embedding",
                 siglip2::POSITION_EMBEDDING_SIZE * siglip2::POSITION_EMBEDDING_SIZE,
                 siglip2::HIDDEN_SIZE,
-                Default::default(),
             )?,
         })
     }
@@ -727,7 +726,6 @@ impl Decoder {
                 path / "token_embeddings",
                 config.vocab_size,
                 config.d_model,
-                Default::default(),
             )?,
             layers: (0..config.n_layers)
                 .map(|index| {

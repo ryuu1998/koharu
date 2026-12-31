@@ -1,10 +1,8 @@
 'use client'
 
 import { useEffect } from 'react'
-import { useTranslation } from 'react-i18next'
 
 import { TitleBar } from '@/components/app/TitleBar'
-import { BatchPage } from '@/components/batch/BatchPage'
 import { Editor } from '@/components/editor/Editor'
 import { SettingsPage } from '@/components/preferences/SettingsPage'
 import { StartView } from '@/components/start/StartView'
@@ -13,22 +11,19 @@ import { useKoharuStore } from '@/lib/store'
 import { cn } from '@koharu/ui/lib/utils'
 
 export function KoharuApp() {
-  const { t } = useTranslation()
   const project = useProject().data
   const selectedPages = useKoharuStore((state) => state.selectedPages)
   const selectPages = useKoharuStore((state) => state.selectPages)
   const selectLayers = useKoharuStore((state) => state.selectLayers)
-  const projectLoaded = project !== undefined
   const settingsOpen = useKoharuStore((state) => state.settingsOpen)
-  const batchOpen = useKoharuStore((state) => state.batchOpen)
   const activePage = project?.page
-  const editorOpen = project !== undefined && project !== null && !settingsOpen && !batchOpen
+  const editorOpen = project && !settingsOpen
 
   useEffect(() => {
-    if (!projectLoaded || selectedPages.length > 0) return
+    if (selectedPages.length > 0) return
     selectPages(activePage ? [activePage] : [])
     selectLayers([])
-  }, [activePage, projectLoaded, selectLayers, selectPages, selectedPages.length])
+  }, [activePage, selectLayers, selectPages, selectedPages.length])
 
   return (
     <div
@@ -38,22 +33,7 @@ export function KoharuApp() {
       )}
     >
       <TitleBar />
-      {settingsOpen ? (
-        <SettingsPage />
-      ) : batchOpen ? (
-        <BatchPage />
-      ) : project === undefined ? (
-        <main className='grid min-h-0 flex-1 place-items-center bg-[var(--surface-canvas)]'>
-          <div className='flex items-center gap-3 text-[12px] text-muted-foreground'>
-            <span className='size-2 rounded-full bg-primary' />
-            {t('startup.opening')}
-          </div>
-        </main>
-      ) : project === null ? (
-        <StartView />
-      ) : (
-        <Editor />
-      )}
+      {settingsOpen ? <SettingsPage /> : project ? <Editor /> : <StartView />}
     </div>
   )
 }

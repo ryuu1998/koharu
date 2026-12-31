@@ -19,10 +19,13 @@ export function setRunner(next: Runner): void {
   runner = next
 }
 
-/**
- *  `[agent]`: the agent's model, how much it reasons, and how long a run
- *  goes.
- */
+/**  An account signed in to a site. */
+export type Account = {
+  /**  `None` when the site doesn't say it. */
+  name: string | null
+}
+
+/**  `[agent]`: the agent's model and how much it reasons. */
 export type AgentConfig = {
   /**  A `vendor/model` reference, as koharu-llm connects one. */
   model?: string | null
@@ -33,10 +36,6 @@ export type AgentConfig = {
    *  can't stop reasoning.
    */
   reasoning?: string | null
-  /**  How many model calls a run makes at most. */
-  max_turns?: number
-  /**  How many times a run lets the model correct a call it wrote wrong. */
-  corrections?: number
 }
 
 /**
@@ -56,7 +55,7 @@ export type Align = 'start' | 'center' | 'end' | 'justify'
  */
 export type Anchor = 'start' | 'center' | 'end'
 
-export type Answer = ProjectAnswer | Page | Layer | LayerId[] | History
+export type Answer = ProjectAnswer | Page | Layer | LayerId[] | PlainText[] | History
 
 /**
  *  A painted area of a page: a byte a pixel over `rect`, in page pixels,
@@ -68,12 +67,32 @@ export type Area = {
 }
 
 /**
+ *  The API a device computes through, with what a model needs to know of it.
+ *  As a `&'static str` it's the name Koharu's native builds give its variant:
+ *  `cpu`, `cuda`, `hip`, `metal`, or `vulkan`.
+ */
+export type Backend =
+  | { kind: 'cpu' }
+  /**  The compute capability, such as 120 for 12.0. */
+  | { kind: 'cuda'; compute_capability: number }
+  /**  The AMD GPU's LLVM target, such as `gfx1100`. */
+  | { kind: 'rocm'; target: string }
+  | { kind: 'metal' }
+  | { kind: 'vulkan' }
+
+/**
  *  The imported file a page was made from, drawn under every layer, as
  *  Photoshop's one Background is.
  */
 export type Background = {
   file: Hash
   visible: boolean
+  /**
+   *  The part of the file the page shows, of the page's size, when it shows
+   *  only part: one of the pages a long strip was cut into, which keep the
+   *  strip as one file.
+   */
+  region?: Rect | null
 }
 
 /**
@@ -84,76 +103,6 @@ export type Balloon = {
   /**  A closed path in page coordinates. */
   outline: Path
 }
-
-export type BatchChapter = {
-  path: string
-  name: string
-  size: number
-  created_at: number | null
-  pages: number
-  thumbnail: string | null
-  error: string | null
-}
-
-export type BatchEntry = {
-  path: string
-  output: string
-  replacement: string | null
-}
-
-export type BatchEvent =
-  | { event: 'started'; total_chapters: number }
-  | { event: 'queue_changed'; paths: string[] }
-  | { event: 'chapter_queued'; path: string }
-  | { event: 'chapter_started'; path: string; name: string; pages: number }
-  | {
-      event: 'chapter_progress'
-      path: string
-      completed_pages: number
-      active_pages: number
-      total_pages: number
-      completed_steps: number
-      total_steps: number
-      stage: BatchStage
-    }
-  | { event: 'chapter_exporting'; path: string }
-  | { event: 'chapter_rendered'; path: string; completed_pages: number; total_pages: number }
-  | { event: 'chapter_finished'; path: string; output: string }
-  | { event: 'chapter_skipped'; path: string; output: string }
-  | { event: 'chapter_failed'; path: string; name: string; error: string }
-  | { event: 'finished'; report: BatchReport }
-
-export type BatchExport = {
-  source: string
-  output: string
-}
-
-export type BatchFailure = {
-  chapter: string
-  error: string
-}
-
-export type BatchReport = {
-  completed: number
-  skipped: number
-  failures: BatchFailure[]
-  stopped: boolean
-}
-
-export type BatchRequest = {
-  id: string
-  chapters: BatchEntry[]
-  jpeg_quality: number
-}
-
-export type BatchSource = {
-  path: string
-  default_output: string
-  chapters: BatchChapter[]
-  exported: BatchExport[]
-}
-
-export type BatchStage = 'detection' | 'ocr' | 'inpainting' | 'translation'
 
 export type Blend =
   | 'normal'
@@ -208,7 +157,7 @@ export type Bounds = {
   height: number
 }
 
-/**  The brush the draw, eraser, and remove tools stroke with. */
+/**  The brush the draw, eraser, remove, and clone stamp tools stroke with. */
 export type Brush = {
   /**  In page pixels. */
   diameter: number
@@ -218,13 +167,30 @@ export type Brush = {
 /**
  *  Where the page shows, for the interface over the canvas: a page point `p`
  *  sits at `p * zoom + (x, y)` in device-independent pixels from the
- *  viewport's corner.
+ *  viewport's corner, turned `turn` degrees clockwise about
+ *  `(about_x, about_y)`.
  */
 export type Camera = {
   zoom: number
   x: number
   y: number
+  turn: number
+  about_x: number
+  about_y: number
 }
+
+/**
+ *  A list a site has besides its search, as Mihon's catalogue sources have
+ *  popular and latest.
+ */
+export type Catalog =
+  | 'popular'
+  /**  Recently updated. */
+  | 'latest'
+  /**  Books available to the signed-in account. */
+  | 'library'
+  /**  Series still running, as the site lists them. */
+  | 'ongoing'
 
 /**  What one edit, undo, or redo changed. */
 export type Change = {
@@ -240,8 +206,25 @@ export type Change = {
   history: History
 }
 
+export type ChapterLink = {
+  title: string
+  url: string
+  /**  Paid and not bought, or otherwise not readable by the signed-in user. */
+  locked: boolean
+}
+
 /**  One of the values a character's style holds. */
-export type CharKey = 'family' | 'weight' | 'italic' | 'size' | 'fill' | 'stroke' | 'stroke_width'
+export type CharKey =
+  | 'family'
+  | 'weight'
+  | 'italic'
+  | 'size'
+  | 'fill'
+  | 'stroke'
+  | 'stroke_width'
+  | 'orientation'
+  | 'emphasis'
+  | 'tracking'
 
 /**
  *  Character values; each is also a mark key on a span, and a mark wins for
@@ -255,6 +238,12 @@ export type CharStyle = {
   fill?: Rgba | null
   stroke?: Rgba | null
   stroke_width?: number | null
+  /**  How the characters stand in a vertical column. */
+  orientation?: Orientation | null
+  /**  The mark set beside each character. */
+  emphasis?: Emphasis | null
+  /**  Space after each character, in thousandths of an em. */
+  tracking?: number | null
 }
 
 /**  The app's theme colours the canvas draws with. */
@@ -263,6 +252,10 @@ export type Colors = {
   workspace: Rgba
   /**  Outlines, handles, and the marquee. */
   selection: Rgba
+  /**  The rulers' ground. */
+  ruler: Rgba
+  /**  The rulers' ticks and numbers. */
+  ruler_ink: Rgba
 }
 
 /**
@@ -305,14 +298,35 @@ export type Detector = 'koharu-layout-highres'
 
 export type DetectorConfig = {
   model?: Detector
+  /**  Whether onomatopoeia get blocks, as text does. */
+  onomatopoeia?: boolean
   /**
-   *  Each class's lowest confidence a detection keeps, from 0 to 1, or the
-   *  model's own.
+   *  Whether YuzuMarker.FontDetection reads each lettering's style, which
+   *  placement letters its translation in; antique without it.
    */
-  text?: number | null
-  onomatopoeia?: number | null
-  bubble?: number | null
-  panel?: number | null
+  style?: boolean
+  /**  How far a block's mask reaches past its glyphs, in pixels, or a few. */
+  dilation?: number | null
+  thresholds?: Thresholds
+}
+
+/**
+ *  The device models run on, as llama.cpp lists it. libtorch, which has no
+ *  Vulkan build, runs on the CPU in a Vulkan device's place.
+ */
+export type Device = {
+  /**  llama.cpp's name for it, such as `CUDA0` or `CPU`. */
+  name: string
+  /**
+   *  Its index as CUDA and HIP count devices, which is also a GPU's place
+   *  in llama.cpp's device list; 0 for the CPU.
+   */
+  index: number
+  /**  llama.cpp's description of it, such as `NVIDIA GeForce RTX 5090`. */
+  description: string
+  backend: Backend
+  /**  Whether it shares the system's memory. */
+  integrated: boolean
 }
 
 export type Direction = 'horizontal' | 'vertical'
@@ -327,6 +341,20 @@ export type Edit = {
   ops: Op[]
 }
 
+/**  An emphasis mark. */
+export type Emphasis =
+  | 'none'
+  | 'dot'
+  | 'open_dot'
+  | 'circle'
+  | 'open_circle'
+  | 'double_circle'
+  | 'open_double_circle'
+  | 'triangle'
+  | 'open_triangle'
+  | 'sesame'
+  | 'open_sesame'
+
 /**
  *  A vendor's server: where rig, or Koharu for LM Studio, puts it while
  *  `base_url` is unset, as in an empty table.
@@ -335,10 +363,11 @@ export type Endpoint = {
   base_url?: string | null
   /**
    *  The context window, in tokens, an OpenAI-compatible server runs its
-   *  models with, which it doesn't say: llama.cpp's server runs every model
-   *  it serves with one `--ctx-size`, and Zed's OpenAI-compatible provider
-   *  is told each model's `max_tokens`. A conversation keeps inside it;
-   *  unset, it grows until the server cuts it off.
+   *  models with: llama.cpp's server runs every model it serves with one
+   *  `--ctx-size`, and Zed's OpenAI-compatible provider is told each model's
+   *  `max_tokens`. A conversation keeps inside it; unset, inside the one the
+   *  server's `/models` gives, and with neither, it grows until the server
+   *  cuts it off.
    */
   context_window?: number | null
 }
@@ -353,7 +382,35 @@ export type Event =
   | { type: 'tool_started'; tool: string; arguments: Value }
   | { type: 'tool_finished'; tool: string; error: string | null }
 
-export type ExportFormat = 'png' | 'psd' | 'cbz'
+/**
+ *  What the pages go out as: a folder of images or of PSDs, a CBZ of
+ *  images, or a PDF.
+ */
+export type ExportFormat =
+  | ({ images: ImageFormat } & { cbz?: never; psd?: never })
+  /**
+   *  With the names of the layers the scene names nothing, in the
+   *  interface's language.
+   */
+  | ({ psd: Labels } & { cbz?: never; images?: never })
+  | ({ cbz: ImageFormat } & { images?: never; psd?: never })
+  | 'pdf'
+
+/**
+ *  The font a kernel's style sets for one script; each value it leaves out
+ *  is antique's.
+ */
+export type Face = {
+  family?: string | null
+  weight?: number | null
+  italic?: boolean | null
+}
+
+/**  The page facing the shown one in a two-page spread, and its side. */
+export type FacingPage = {
+  page: PageId
+  side: Side
+}
 
 export type FillRule = 'non_zero' | 'even_odd'
 
@@ -423,6 +480,34 @@ export type Frame =
       }
     } & { box?: never })
 
+/**  A GPU a probe found, and what the runtime makes of it. */
+export type Gpu = {
+  /**
+   *  The device as its probe found it, or as the runtime's packages see it
+   *  once the runtime started on it.
+   */
+  device: Device
+  status: Status
+}
+
+/**
+ *  Photoshop's grid, over the page and for a drag to snap to: a line every
+ *  `every` page pixels from the page's top left, each span cut into
+ *  `subdivisions`. Its spacing is the host's; until the host sets one there
+ *  is none.
+ */
+export type Grid = {
+  shown: boolean
+  /**
+   *  Whether a drag snaps to its lines, which it does only while they
+   *  show, as Photoshop's Snap To Grid.
+   */
+  snap: boolean
+  /**  In page pixels. */
+  every: number
+  subdivisions: number
+}
+
 /**  A folder of layers, drawn first to last. */
 export type Group = Record<string, never>
 
@@ -452,13 +537,49 @@ export type Image = {
   transform?: Transform
 }
 
+/**
+ *  How a flattened page is written: PNG's without loss, the others at a
+ *  quality from 1 to 100, where JPEG XL's 100 is lossless.
+ */
+export type ImageFormat =
+  | 'png'
+  | ({
+      jpeg: {
+        quality: number
+      }
+    } & { avif?: never; jxl?: never; webp?: never })
+  | ({
+      webp: {
+        quality: number
+      }
+    } & { avif?: never; jpeg?: never; jxl?: never })
+  | ({
+      avif: {
+        quality: number
+      }
+    } & { jpeg?: never; jxl?: never; webp?: never })
+  | ({
+      jxl: {
+        quality: number
+      }
+    } & { avif?: never; jpeg?: never; webp?: never })
+
 export type ImportSource =
   | 'files'
   /**  Every page file directly in a folder. */
   | 'folder'
+  /**  Files and folders dropped on the window. */
+  | { paths: string[] }
+  /**  The clipboard's image; nothing when it holds none. */
+  | 'clipboard'
 
 /**  The inpainters, by id in the section and by name. */
-export type Inpainter = 'lama' | 'flux3-klein' | 'qwen-image'
+export type Inpainter =
+  | 'lama'
+  | 'flux3-klein'
+  | 'qwen-image'
+  | 'qwen-image-uncensored'
+  | 'ideogram-4.6'
 
 export type InpainterConfig = {
   /**  What cleans pages and the Remove brush's areas. */
@@ -475,6 +596,56 @@ export type InpainterConfig = {
    */
   prompt?: string
 }
+
+/**
+ *  The kind of face a text is lettered in, as its source's was: one of the
+ *  kernels Morisawa, Founder, and DynaComware classify their faces by, as
+ *  font detection reads them. Declared by group, each group's first naming
+ *  it.
+ */
+export type Kernel =
+  /**
+   *  アンチック: antique kana, manga's commonest dialogue face; a text's
+   *  style when detection isn't sure of its source's, and what every other
+   *  style leaves out.
+   */
+  | 'antique'
+  /**  明朝体, 宋体. */
+  | 'mincho'
+  /**  仿宋体. */
+  | 'fangsong'
+  /**  楷書体, 楷体. */
+  | 'kaisho'
+  /**  教科書体. */
+  | 'textbook'
+  /**  ゴシック体, 黑体. */
+  | 'gothic'
+  /**  丸ゴシック体, 圆体. */
+  | 'rounded'
+  /**  手書き: hand-lettered faces. */
+  | 'handwriting'
+  /**  筆書体: brush faces. */
+  | 'brush'
+  /**  行書体: running script. */
+  | 'gyosho'
+  /**  行楷体: running regular script. */
+  | 'gyokai'
+  /**  草書体: cursive script. */
+  | 'sosho'
+  /**  隷書体: clerical script. */
+  | 'reisho'
+  /**  篆書体: seal script. */
+  | 'tensho'
+  /**  古印体: the worn strokes of old seals. */
+  | 'kointai'
+  /**  魏碑体: Wei stele script. */
+  | 'weibei'
+  /**  デザイン書体: design faces. */
+  | 'design'
+  /**  ポップ体. */
+  | 'pop'
+  /**  Decorative faces, such as horror's. */
+  | 'decorative'
 
 /**
  *  The names of the layers a PSD needs where the scene has none, in the app's
@@ -541,6 +712,28 @@ export type Layer<
 /**  A layer; stored, so it survives undo. */
 export type LayerId = string
 
+/**  One page of a search or a catalog. */
+export type Listing = {
+  series: SeriesLink[]
+  /**
+   *  Where the next page starts, as only its extension reads it; `None`
+   *  on the last.
+   */
+  next: string | null
+}
+
+/**  How far a chapter's loading went, which the `chapter` event carries. */
+export type Loading = {
+  /**
+   *  Its pages loaded so far, and in the chapter: for a webtoon, the
+   *  site's slices, not the pages they're cut into.
+   */
+  loaded: number
+  total: number
+  /**  Why it stopped, when it failed. */
+  error: string | null
+}
+
 /**
  *  Grey pixels that limit its parent's visibility, as Photoshop's and Clip
  *  Studio Paint's layer masks do; never drawn. Masks apply in order.
@@ -551,6 +744,21 @@ export type Mask = {
 }
 
 export type MaskMode = 'add' | 'subtract' | 'intersect'
+
+/**  A device's memory, in bytes. */
+export type Memory = {
+  free: number
+  total: number
+}
+
+/**
+ *  What a project holds beyond its pages, kept as one value, so holding more
+ *  is adding a field.
+ */
+export type Meta = {
+  /**  The faces it sets in place of Preferences', by kernel, then script. */
+  styles?: Partial<{ [key in Kernel]: { [key in string]: Face } }>
+}
 
 /**  A model the translator or the agent can use, as rig's catalog describes it. */
 export type Model = {
@@ -579,26 +787,59 @@ export type NewLayer = {
 } & Content
 
 /**  Why a gesture did nothing, for the app to say in the user's language. */
-export type Notice = 'eraser_needs_raster'
+export type Notice =
+  /**
+   *  With no layer selected, the eraser found nothing over the scan to take
+   *  away.
+   */
+  | 'eraser_needs_raster'
+  /**  The clone stamp has no source until an Alt-click sets one. */
+  | 'clone_needs_source'
 
 export type Offset = {
   x: number
   y: number
 }
 
+/**  Where a painted area's result goes. */
+export type Onto =
+  /**
+   *  A new raster on top of the page, limited by a layer mask to the area,
+   *  as Photoshop's Generative Fill and Content-Aware Fill write one.
+   */
+  | 'new'
+  /**  A raster, or a block's clean-up, whose mask opens there. */
+  | { layer: LayerId }
+  /**
+   *  Each part onto the raster or clean-up that shows there, under the
+   *  lettering, and where only the scan does, onto the page's bottom
+   *  raster.
+   */
+  | 'shown'
+
 /**
- *  One op of an edit. Variants skipped by schemars carry bytes or the rich
- *  editor's spans, which tools never send.
+ *  One op of an edit. Variants skipped by schemars carry bytes, which tools
+ *  never send.
  */
 export type Op =
   /**
    *  Add a page at `index`: of `size`, or made from an added file, which
-   *  becomes its background and gives it its size.
+   *  becomes its background and gives it its size, or from the `region` of
+   *  it, which gives it the region's.
    */
-  | { op: 'add_page'; id?: Ref | null; index: number; size?: Size | null; background?: Hash | null }
+  | {
+      op: 'add_page'
+      id?: Ref | null
+      index: number
+      size?: Size | null
+      background?: Hash | null
+      region?: Rect | null
+      /**  The name of the file it's made from: see `Page::name`. */
+      name?: string | null
+    }
   /**
-   *  Set or clear a page's background. A new file must be an image of the
-   *  page's size.
+   *  Set or clear a page's background. A new file, or the region of it the
+   *  background shows, must be the page's size.
    */
   | { op: 'set_background'; page: Ref; background: Background | null }
   /**  Move a page to `index`, counted after the page is taken out. */
@@ -633,23 +874,40 @@ export type Op =
   /**
    *  Change a layer's values with a JSON Merge Patch (RFC 7396): `null`
    *  clears an optional value, and `{"translation": null}` removes a
-   *  block's translation.
+   *  block's translation. A patch into a missing one merges into the one
+   *  `set_text` adds.
    */
-  | { op: 'update_layer'; layer: Ref; patch: Value }
+  | {
+      op: 'update_layer'
+      layer: Ref
+      /**
+       *  The values to change, as `add_layer` takes them, such as
+       *  `{"translation": {"style": {"chars": {"stroke_width": 8}}}}` for the
+       *  border of a block's lettering; not `kind`, `attributes`, or what
+       *  `set_text` writes.
+       */
+      patch: Value
+    }
   /**
-   *  Transform a layer by an affine in page space, by its kind, as
+   *  Transform a layer by a map in page space, by its kind, as
    *  Photoshop's Free Transform does: a text's or an image's `transform`,
    *  a block's translation or, without one, its source, a shape's `path`,
-   *  a panel's or a balloon's `outline`. A raster, a mask, and a block's
-   *  `cleanup` or `mask` only move, by whole pixels. A group fails.
+   *  a panel's or a balloon's `outline`. Only a text takes a perspective.
+   *  A raster, a mask, and a block's `cleanup` or `mask` only move, by
+   *  whole pixels. A group fails.
    */
-  | { op: 'transform_layer'; layer: Ref; transform: Transform }
+  | { op: 'transform_layer'; layer: Ref; transform: Projection }
   /**
-   *  Replace a text layer's text, or a block's translation, adding one if
-   *  the block has none. Styling on unchanged characters is kept.
+   *  Replace a text layer's text, or a block's translation. A block without
+   *  one gets one with its source's frame, transform, direction, and style.
+   *  Styling and ruby on unchanged characters are kept.
    */
   | { op: 'set_text'; layer: Ref; text: string }
-  /**  Replace a text's spans, from the rich editor. */
+  /**
+   *  Replace a text as `set_text` does, with spans, to style some of its
+   *  characters or set ruby over them. The spans are the whole text in order,
+   *  and a value a span's `attributes` leave out comes from the text's style.
+   */
   | { op: 'set_rich_text'; layer: Ref; spans: Span[] }
   /**
    *  Set one attribute of a layer, or remove it when `value` is null.
@@ -660,18 +918,39 @@ export type Op =
    *  Replace pixels of a layer's picture, in its own pixel coordinates:
    *  RGBA8 for a raster or a block's `cleanup`, grey8 for a mask or a
    *  block's `mask`, each named by its own id. A block's parts take the
-   *  labels `$label.mask` and `$label.cleanup` from the block's.
+   *  labels `$label.mask` and `$label.cleanup` from the label, or the id, it's
+   *  added under.
    */
   | { op: 'write_pixels'; layer: Ref; rect: Rect; pixels: number[] }
   /**  Add an imported file, stored once by its content hash. */
   | { op: 'add_file'; bytes: number[] }
+  /**
+   *  Change what the project holds beyond its pages with a JSON Merge
+   *  Patch (RFC 7396), as `update_layer` changes a layer, such as
+   *  `{"styles": {"rounded": {"Latn": {"italic": true}}}}` for the face a
+   *  kernel's style has in a script, an ISO 15924 code, which every text of
+   *  that style takes; `null` in its place clears it.
+   */
+  | { op: 'update_meta'; patch: Value }
 
 /**  An opacity, from 0 to 1. */
 export type Opacity = number
 
+/**  A series the gallery opened. */
+export type Opened = {
+  url: string
+  series: Series
+}
+
+/**  How characters stand in a vertical column. */
+export type Orientation = 'mixed' | 'upright' | 'sideways' | 'tate_chu_yoko'
+
 export type Outcome =
   | { kind: 'done' }
-  /**  The first failure ends the run; what it finished stays. */
+  /**
+   *  A failure that isn't one page's alone ends the run; what it finished
+   *  stays.
+   */
   | { kind: 'failed'; page: PageId; stage: Stage; reason: string }
   | { kind: 'stopped' }
 
@@ -683,6 +962,12 @@ export type Page = {
   id: PageId
   size: Size
   background: Background | null
+  /**
+   *  The name of the file the page was made from, without its extension,
+   *  or for a PDF's page that name and the page's number, which a folder
+   *  export can name the page's file after. None when no file named it.
+   */
+  name?: string | null
   /**  Drawn first to last. */
   layers: Layer[]
 }
@@ -697,6 +982,9 @@ export type PageChanges = {
 /**  A page; stored, so it survives undo. */
 export type PageId = string
 
+/**  A side of a two-page spread. */
+export type PageSide = 'left' | 'right'
+
 /**
  *  A page without its layers, which `get_page` answers, and how far its
  *  translation is, as a CAT tool's file list shows each file's progress,
@@ -708,7 +996,11 @@ export type PageSummary = {
   background: Background | null
   /**  Its blocks, hidden ones too. */
   texts: number
-  /**  Its blocks that hold a translation. */
+  /**
+   *  Its blocks whose translation isn't blank. A cleared translation keeps
+   *  its style, and styling an untranslated block makes an empty one, so
+   *  neither counts.
+   */
   translated: number
 }
 
@@ -728,6 +1020,17 @@ export type Path = string
 /**  How a path's text meets the path: as a box's, but a path never grows. */
 export type PathFit = 'shrink' | 'none' | 'best'
 
+/**  One of a release's pets. */
+export type PetId = 'koharu' | 'deepseek'
+
+/**  Whether a pet is out, which one, and how tall she stands. */
+export type PetsConfig = {
+  enabled?: boolean
+  pet?: PetId
+  /**  Her height, in the screen's logical pixels. */
+  size?: number
+}
+
 export type PipelineConfig = {
   detector?: DetectorConfig
   recognizer?: RecognizerConfig
@@ -736,25 +1039,56 @@ export type PipelineConfig = {
 }
 
 /**
- *  A run was queued, a stage started or finished on a page, or a run ended.
- *  A stage starts when the GPU takes it, or for a hosted translation when
- *  it's sent.
+ *  A run was queued, a stage started, finished, or failed on a page, or a run
+ *  ended. A stage starts when the GPU takes it, or for a hosted translation
+ *  when it's sent.
  */
 export type PipelineEvent =
   /**
    *  The run's first event: the page stages it does, each of which starts
-   *  and finishes once unless the run ends first.
+   *  once, and finishes or fails, unless the run ends first.
    */
   | { kind: 'queued'; run: RunId; steps: number }
   | { kind: 'started'; run: RunId; page: PageId; stage: Stage }
   | { kind: 'finished'; run: RunId; page: PageId; stage: Stage }
+  /**  A failure that is the page's alone: the run goes on. */
+  | { kind: 'failed'; run: RunId; page: PageId; stage: Stage; reason: string }
   | { kind: 'ended'; run: RunId; outcome: Outcome }
+
+/**
+ *  The key standing for a US punctuation key, by its `KeyboardEvent.code`,
+ *  which winit's key names are, and what it types unshifted. The page's
+ *  `navigator.keyboard` can't say: CEF's windowless view leaves its layout
+ *  map empty.
+ */
+export type Place = {
+  code: string
+  label: string
+}
+
+/**  A block or text layer as plain text. */
+export type PlainText = {
+  page: PageId
+  layer: LayerId
+  /**  A block's original; none for a text layer. */
+  source: string | null
+  /**
+   *  What it draws: a text layer's text, or a block's translation, if it
+   *  has one.
+   */
+  lettering: string | null
+  /**  Whether it's a sound effect, which Story numbers apart. */
+  sfx: boolean
+  /**  Whether it, or a layer it's in, is locked, so no edit changes it. */
+  locked: boolean
+}
 
 export type Preferences = {
   pipeline: PipelineConfig
   renderer: RendererConfig
   agent: AgentConfig
   providers: Providers
+  pets: PetsConfig
 }
 
 export type ProjectAnswer = {
@@ -762,10 +1096,17 @@ export type ProjectAnswer = {
   /**  The format version the file holds. */
   version: string
   pages: PageSummary[]
+  meta: Meta
 }
 
 /**  A project, stored once when it is created. */
 export type ProjectId = string
+
+/**
+ *  A text's map onto the page: an affine, as `Transform`, or one with
+ *  Skia's perspective row `[g, h, i]` after it.
+ */
+export type Projection = [number, number, number][]
 
 /**
  *  `[providers]`: where a vendor's server is when it isn't where rig, or
@@ -777,7 +1118,8 @@ export type Providers = { [key in string]: Endpoint }
 export type Query =
   /**
    *  List the pages in order, with their sizes, backgrounds, and how many
-   *  of their blocks are translated.
+   *  of their blocks are translated, and what the project holds beyond
+   *  them, such as the faces it sets.
    */
   | { query: 'get_project' }
   /**
@@ -792,6 +1134,11 @@ export type Query =
    *  and text layer that shows.
    */
   | { query: 'get_story'; page: PageId }
+  /**
+   *  Get every text a reader sees, page by page, each page's in reading
+   *  order, as plain text, to search them.
+   */
+  | { query: 'get_texts' }
   /**  Get the undo and redo labels. */
   | { query: 'get_history' }
 
@@ -805,8 +1152,40 @@ export type Raster = {
   offset?: Offset
 }
 
+/**
+ *  A chapter read into a project: the project, and how its pages read, as
+ *  its extension said, which the interface keeps for the reader.
+ */
+export type Reading = {
+  project: string
+  direction: ReadingDirection | null
+  /**  Which side of a two-page spread its first page takes. */
+  firstPage: PageSide | null
+}
+
+/**  How a chapter's pages turn. */
+export type ReadingDirection =
+  /**  Right to left, as Japanese manga turns. */
+  | 'rtl'
+  | 'ltr'
+  /**  One strip, top to bottom, as a webtoon scrolls. */
+  | 'vertical'
+
+/**  Why the bundled runtimes can't run models on a GPU. */
+export type Reason =
+  /**
+   *  Its driver supports an older CUDA than the runtimes run on, as
+   *  `cuDriverGetVersion` counts versions: 13010 for 13.1.
+   */
+  | { kind: 'driver'; version: number; required: number }
+  /**
+   *  Its compute capability is older than the runtimes build kernels for,
+   *  such as 61 for 6.1.
+   */
+  | { kind: 'architecture'; compute_capability: number; required: number }
+
 /**  The recognizers, by id in the section and by name. */
-export type Recognizer = 'manga-ocr-ar' | 'baberu-ocr' | 'hayai-ocr'
+export type Recognizer = 'hayai-ocr' | 'paddle-ocr-vl'
 
 export type RecognizerConfig = {
   model?: Recognizer
@@ -827,7 +1206,12 @@ export type Rect = {
 export type Ref = string
 
 export type RendererConfig = {
-  font_families?: string[]
+  /**
+   *  The styles a new project starts with, and a file from before projects
+   *  held their own takes: each kernel's face in each script, by ISO 15924
+   *  code. A project keeps its own from then on.
+   */
+  styles?: Partial<{ [key in Kernel]: { [key in string]: Face } }>
 }
 
 export type Result<T, E> = ({ Ok: T } & { Err?: never }) | ({ Err: E } & { Ok?: never })
@@ -849,6 +1233,11 @@ export type Rgba = [number, number, number, number]
 export type RichText = {
   insert: string
   attributes?: CharStyle
+  /**
+   *  The small text set beside `insert`, such as its reading. Neighbouring
+   *  spans with the same ruby are one base, which it's set over once.
+   */
+  ruby?: string | null
 }[]
 
 /**
@@ -857,8 +1246,45 @@ export type RichText = {
  */
 export type Role = 'text' | 'sfx'
 
+/**
+ *  The characters a ruby goes over, as Clip Studio Paint shows a reading's
+ *  target string.
+ */
+export type RubyBase = {
+  text: string
+  ruby: string | null
+}
+
+/**  What the type bar's ruby field does to the text being typed. */
+export type RubyEdit =
+  /**
+   *  Opens on the selected characters, or on the base the caret is in, which
+   *  its ruby goes over until it closes.
+   */
+  | { kind: 'open' }
+  /**  Sets its ruby, or takes it off. */
+  | { kind: 'set'; ruby: string | null }
+  /**  Closes, keeping the ruby. */
+  | { kind: 'keep' }
+  /**  Closes, putting back the text as it opened on it. */
+  | { kind: 'cancel' }
+
 /**  A run, numbered in the order runs were asked for. */
 export type RunId = number
+
+/**  A series: its chapters in reading order. */
+export type Series = {
+  title: string
+  cover: string | null
+  chapters: ChapterLink[]
+}
+
+/**  A series as a list shows it. */
+export type SeriesLink = {
+  title: string
+  url: string
+  cover?: string | null
+}
 
 /**  A vector path with an optional fill and stroke, in page coordinates. */
 export type Shape = {
@@ -867,6 +1293,9 @@ export type Shape = {
   fill?: Rgba | null
   stroke?: Stroke | null
 }
+
+/**  Which side of the canvas's own page a facing page is on. */
+export type Side = 'left' | 'right'
 
 /**
  *  What a sign-in asks of the user: to sign in on a page, entering a code
@@ -879,21 +1308,63 @@ export type SignInPrompt = {
   code: string | null
 }
 
+/**  A site the gallery searches and browses. */
+export type Site = {
+  id: string
+  name: string
+  /**  The catalogs it has besides its search. */
+  catalogs: Catalog[]
+  /**  Whether it has a sign-in. */
+  signIn: boolean
+}
+
 export type Size = {
   width: number
   height: number
 }
 
-/**  A string with its character marks. */
+/**  A string with its character marks and its ruby. */
 export type Span = {
   insert: string
   attributes?: CharStyle
+  /**
+   *  The small text set beside `insert`, such as its reading. Neighbouring
+   *  spans with the same ruby are one base, which it's set over once.
+   */
+  ruby?: string | null
 }
 
 /**  A stage, in the order a page's stages run. */
 export type Stage = 'detect' | 'recognize' | 'inpaint' | 'translate'
 
+/**  The clone stamp's options, as Photoshop's and with its defaults. */
+export type Stamp = {
+  /**
+   *  Whether the offset between the source and the first stroke holds for
+   *  every later stroke, rather than each stroke starting again from the
+   *  source.
+   */
+  aligned: boolean
+}
+
 export type State = 'Running' | 'Finished' | { Failed: string }
+
+/**  What the runtime makes of a GPU. */
+export type Status =
+  /**
+   *  The runtime started on it, and every model runs on it; it has
+   *  `memory` now.
+   */
+  | { kind: 'running'; memory: Memory }
+  /**  The runtime couldn't start on it, for `error` and its causes. */
+  | { kind: 'failed'; error: string }
+  /**
+   *  The bundled runtimes can run models on it, but the runtime takes a
+   *  better GPU.
+   */
+  | { kind: 'usable' }
+  /**  The bundled runtimes can't run models on it. */
+  | { kind: 'unusable'; reason: Reason }
 
 /**
  *  The Story panel as the canvas follows it: while it shows, every text's
@@ -921,16 +1392,15 @@ export type Target =
   /**  Recognition, inpainting, or translation on blocks. */
   | ({ blocks: LayerId[] } & { area?: never; pages?: never })
   /**
-   *  Inpainting only: a new raster layer limited by a layer mask to the
-   *  area, as Photoshop's Generative Fill and Content-Aware Fill write one.
-   *  Its prompt goes ahead of the inpainter section's; LaMa, which takes
-   *  none, ignores it.
+   *  Inpainting only. Its prompt goes ahead of the inpainter section's;
+   *  LaMa, which takes none, ignores it.
    */
   | ({
       area: {
         page: PageId
         area: Area
         prompt: string | null
+        onto: Onto
       }
     } & { blocks?: never; pages?: never })
 
@@ -946,7 +1416,7 @@ export type Text = {
   direction?: Direction
   /**  A BCP 47 tag; `und` when undetermined. */
   language?: string
-  transform?: Transform
+  transform?: Projection
 }
 
 /**  A text's character and paragraph values. */
@@ -956,6 +1426,23 @@ export type TextStyle = {
   align?: Align | null
   /**  A paragraph key: a multiple of each line's largest size. */
   line_height?: number | null
+  /**
+   *  A text key: the kind of face it's lettered in, whose style sets its
+   *  family, weight, and italic where `chars` and the marks don't. Agents
+   *  never set it, translation and the type bar do, so their schema leaves
+   *  out its nineteen documented values, which would crowd a small model's
+   *  context.
+   */
+  kernel?: Kernel | null
+}
+
+/**
+ *  Each lettering class's lowest confidence a detection keeps, from 0 to 1,
+ *  or the model's own. Balloons and panels keep the model's.
+ */
+export type Thresholds = {
+  text?: number | null
+  onomatopoeia?: number | null
 }
 
 export type Tool =
@@ -968,12 +1455,26 @@ export type Tool =
   | 'marquee'
   /**  Photoshop's Lasso: marks a freehand shape of the page's pixels. */
   | 'lasso'
+  /**
+   *  Photoshop's Magic Wand: marks the page's pixels near the clicked
+   *  one's colour.
+   */
+  | 'magic_wand'
   | 'text'
+  /**  Draws a text block, for a text detection missed. */
+  | 'block'
   | 'draw'
   | 'eraser'
   | 'color_picker'
   | 'remove'
+  /**
+   *  Photoshop's Clone Stamp: paints the page's pixels from the spot an
+   *  Alt-click set.
+   */
+  | 'clone_stamp'
   | 'pan'
+  /**  Photoshop's Rotate View: turns the view, not the page. */
+  | 'rotate'
 
 /**  One transfer's whole state. */
 export type Transfer = {
@@ -1007,7 +1508,7 @@ export type TranslatorConfig = {
   /**
    *  Whether each page's turn shows the model the page itself beside its
    *  texts, as an image goes with a chat message to OpenAI's and Gemini's
-   *  models; only for a model that reads images.
+   *  models; a model that reads no images goes without it.
    */
   vision?: boolean
   /**
@@ -1033,6 +1534,16 @@ export type Typed = {
    *  empty.
    */
   mixed: CharKey[]
+  /**
+   *  The selected characters, or the base the caret is in; `None` at a caret
+   *  in none.
+   */
+  base: RubyBase | null
+  /**
+   *  Whether the ruby field is open on `base`: anything else that changes
+   *  the text or moves the caret closes it.
+   */
+  annotating: boolean
 }
 
 export type Value = null | boolean | number | string | Value[] | { [key in string]: Value }
@@ -1046,38 +1557,28 @@ export type Vendor = {
   connected: boolean
 }
 
+/**  A canvas element's rectangle, in CSS pixels from the window's corner. */
+export type Viewport = {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+/**  The magic wand's options, as Photoshop's and with its defaults. */
+export type Wand = {
+  /**  How far a pixel's colour may be from the clicked one's, 0 to 255. */
+  tolerance: number
+  /**
+   *  Whether only the pixels connected to the clicked one count, rather
+   *  than every one on the page.
+   */
+  contiguous: boolean
+  /**  Whether the edge is soft. */
+  antialias: boolean
+}
+
 export const commands = {
-  processBatch: (request: BatchRequest, onEvent: Channel<BatchEvent>) =>
-    runner('process_batch', (options) =>
-      invoke<BatchReport>('process_batch', { request, onEvent }, options),
-    ),
-  appendBatch: (id: string, chapters: BatchEntry[]) =>
-    runner('append_batch', (options) => invoke<null>('append_batch', { id, chapters }, options)),
-  reorderBatch: (id: string, path: string, before: string | null) =>
-    runner('reorder_batch', (options) =>
-      invoke<null>('reorder_batch', { id, path, before }, options),
-    ),
-  removeBatch: (id: string, path: string) =>
-    runner('remove_batch', (options) => invoke<null>('remove_batch', { id, path }, options)),
-  retryBatch: (id: string, path: string) =>
-    runner('retry_batch', (options) => invoke<null>('retry_batch', { id, path }, options)),
-  pauseBatch: (id: string) =>
-    runner('pause_batch', (options) => invoke<boolean>('pause_batch', { id }, options)),
-  resumeBatch: (id: string) =>
-    runner('resume_batch', (options) => invoke<null>('resume_batch', { id }, options)),
-  stopBatch: () => runner('stop_batch', (options) => invoke<null>('stop_batch', {}, options)),
-  browseBatchSource: () =>
-    runner('browse_batch_source', (options) =>
-      invoke<BatchSource | null>('browse_batch_source', {}, options),
-    ),
-  browseBatchOutput: () =>
-    runner('browse_batch_output', (options) =>
-      invoke<string | null>('browse_batch_output', {}, options),
-    ),
-  getBatchExports: (chapters: string[], output: string) =>
-    runner('get_batch_exports', (options) =>
-      invoke<BatchExport[]>('get_batch_exports', { chapters, output }, options),
-    ),
   listProjects: () =>
     runner('list_projects', (options) => invoke<string[]>('list_projects', {}, options)),
   /** Creates a project and opens it. */
@@ -1094,16 +1595,20 @@ export const commands = {
   /** The page the canvas shows. */
   getShownPage: () =>
     runner('get_shown_page', (options) => invoke<PageId | null>('get_shown_page', {}, options)),
-  /** Shows `page` on the canvas. */
-  show: (page: PageId) => runner('show', (options) => invoke<null>('show', { page }, options)),
+  /** Shows `page` on the canvas, with `facing` beside it in a two-page spread. */
+  show: (page: PageId, facing: FacingPage | null) =>
+    runner('show', (options) => invoke<null>('show', { page, facing }, options)),
   query: (query: Query) =>
     runner('query', (options) => invoke<Answer>('query', { query }, options)),
   edit: (edit: Edit) => runner('edit', (options) => invoke<Change>('edit', { edit }, options)),
+  /** Shows the page as `edit` would leave it, without making it, while its value is still being chosen; or as it is without one. */
+  preview: (edit: Edit | null) =>
+    runner('preview', (options) => invoke<null>('preview', { edit }, options)),
   undo: () => runner('undo', (options) => invoke<null>('undo', {}, options)),
   redo: () => runner('redo', (options) => invoke<null>('redo', {}, options)),
   /** Goes to the project as it was after `step` steps, as a click in Photoshop's History panel does; 0 is the project as it opened. */
   goTo: (step: number) => runner('go_to', (options) => invoke<null>('go_to', { step }, options)),
-  /** The page as it renders, `HEIGHT` pixels tall, as WebP. */
+  /** The page as it renders, `HEIGHT` pixels tall, or `WEBP_WIDEST` wide for a page too wide for that, as WebP: drawn twice as large and shrunk, as masks' edges are jagged drawn at that size. */
   getPageThumbnail: (page: PageId) =>
     runner('get_page_thumbnail', (options) =>
       invoke<ArrayBuffer>('get_page_thumbnail', { page }, options),
@@ -1151,6 +1656,35 @@ export const commands = {
   /** Signs out of `vendor`: the vendor revokes the sign-in, and Koharu deletes it. */
   signOut: (vendor: string) =>
     runner('sign_out', (options) => invoke<null>('sign_out', { vendor }, options)),
+  /** Every site the built-in extensions read. */
+  listSites: () => runner('list_sites', (options) => invoke<Site[]>('list_sites', {}, options)),
+  /** The page of the site `site`'s search for `query` that `next` starts. */
+  searchSite: (site: string, query: string, next: string | null) =>
+    runner('search_site', (options) =>
+      invoke<Listing>('search_site', { site, query, next }, options),
+    ),
+  /** The page of the site `site`'s `catalog` that `next` starts. */
+  browseSite: (site: string, catalog: Catalog, next: string | null) =>
+    runner('browse_site', (options) =>
+      invoke<Listing>('browse_site', { site, catalog, next }, options),
+    ),
+  /** The series at `url`. */
+  openSeries: (url: string) =>
+    runner('open_series', (options) => invoke<Opened>('open_series', { url }, options)),
+  /** The cover at `url` of the series at `series`, through its extension, as sites refuse it to the main window's page. */
+  getCover: (series: string, url: string) =>
+    runner('get_cover', (options) => invoke<ArrayBuffer>('get_cover', { series, url }, options)),
+  /** Opens the sign-in page of the site `site` in a window of its own, and answers once the user closes it, signed in or not; while it's open, another call brings it forward and answers at once. */
+  signInSite: (site: string) =>
+    runner('sign_in_site', (options) => invoke<null>('sign_in_site', { site }, options)),
+  signOutSite: (site: string) =>
+    runner('sign_out_site', (options) => invoke<null>('sign_out_site', { site }, options)),
+  /** The account signed in to the site `site`, `None` when no one is. */
+  getAccount: (site: string) =>
+    runner('get_account', (options) => invoke<Account | null>('get_account', { site }, options)),
+  /** Opens the chapter at `url` as the open project, and loads its pages into it, which `chapter` tells how far it went with; says how it reads. */
+  readChapter: (url: string) =>
+    runner('read_chapter', (options) => invoke<Reading>('read_chapter', { url }, options)),
   listFonts: () =>
     runner('list_fonts', (options) => invoke<FontFamily[]>('list_fonts', {}, options)),
   /** `family`'s name set in it, as WebP. */
@@ -1158,44 +1692,81 @@ export const commands = {
     runner('get_font_preview', (options) =>
       invoke<ArrayBuffer>('get_font_preview', { family }, options),
     ),
-  /** Picks files or a folder and adds their pages after the project's last: the files in name order, numbers by value, an archive's or a PDF's own pages in theirs. */
-  import: (source: ImportSource) =>
-    runner('import', (options) => invoke<null>('import', { source }, options)),
-  /** Picks where the open project's pages go, and writes them there. `labels` names a PSD's layers the scene names nothing, in the interface's language. */
-  export: (format: ExportFormat, labels: Labels) =>
-    runner('export', (options) => invoke<null>('export', { format, labels }, options)),
-  /** The canvas element's rectangle, in CSS pixels from the window's corner. */
-  setViewport: (x: number, y: number, width: number, height: number) =>
-    runner('set_viewport', (options) =>
-      invoke<null>('set_viewport', { x, y, width, height }, options),
+  /** `letters` as `style` draws them, as WebP, which shows a saved style. */
+  getStyleSample: (style: CharStyle, letters: string) =>
+    runner('get_style_sample', (options) =>
+      invoke<ArrayBuffer>('get_style_sample', { style, letters }, options),
     ),
+  /** Adds pages after the project's last: from picked or dropped files and folders, in name order, numbers by value, and an archive's or a PDF's own pages in theirs; or from the clipboard's image. Gives back the first page added, if any. */
+  import: (source: ImportSource) =>
+    runner('import', (options) => invoke<PageId | null>('import', { source }, options)),
+  /** Picks where the open project's pages go, and writes them there: `pages` alone, or every page when it's `None`, in the project's order. A picked folder already holding files of the kind the export writes is answered, with nothing written, as Lightroom's export asks before replacing one; given back as `destination`, the export writes into it. */
+  export: (pages: PageId[] | null, format: ExportFormat, destination: string | null) =>
+    runner('export', (options) =>
+      invoke<string | null>('export', { pages, format, destination }, options),
+    ),
+  /** Where the user's layout puts each US punctuation key, by `KeyboardEvent.code`: the key a shortcut on the US key takes instead, and what it types. Read on the main thread, whose layout its window's keys arrive in. */
+  getKeyboard: () =>
+    runner('get_keyboard', (options) =>
+      invoke<{ [key in string]: Place }>('get_keyboard', {}, options),
+    ),
+  /** Every GPU the runtime found, best first, once it started on the best, which it does as Koharu launches, or failed to. */
+  getHardware: () =>
+    runner('get_hardware', (options) => invoke<Gpu[]>('get_hardware', {}, options)),
+  /** The canvas element's rectangle, or none while the interface lays out no canvas element. */
+  setViewport: (viewport: Viewport | null) =>
+    runner('set_viewport', (options) => invoke<null>('set_viewport', { viewport }, options)),
   setTool: (tool: Tool) =>
     runner('set_tool', (options) => invoke<null>('set_tool', { tool }, options)),
   setBrush: (brush: Brush) =>
     runner('set_brush', (options) => invoke<null>('set_brush', { brush }, options)),
+  setWand: (wand: Wand) =>
+    runner('set_wand', (options) => invoke<null>('set_wand', { wand }, options)),
+  setStamp: (stamp: Stamp) =>
+    runner('set_stamp', (options) => invoke<null>('set_stamp', { stamp }, options)),
   setColors: (colors: Colors) =>
     runner('set_colors', (options) => invoke<null>('set_colors', { colors }, options)),
   /** Whether the Story panel shows, and the text whose entry the pointer is on, which the canvas numbers and outlines. */
   setStory: (story: Story) =>
     runner('set_story', (options) => invoke<null>('set_story', { story }, options)),
+  /** Whether the page shows its scan alone, as Lightroom's Before view shows a photo without its edits. */
+  setOriginal: (original: boolean) =>
+    runner('set_original', (options) => invoke<null>('set_original', { original }, options)),
+  /** Whether the rulers show along the canvas's top and left, as Photoshop's View → Rulers. */
+  setRulers: (rulers: boolean) =>
+    runner('set_rulers', (options) => invoke<null>('set_rulers', { rulers }, options)),
+  /** The grid over the page, and whether a drag snaps to it. */
+  setGrid: (grid: Grid) =>
+    runner('set_grid', (options) => invoke<null>('set_grid', { grid }, options)),
   /** The type bar's character settings for the text being typed: the selected characters take them, or at a caret the next ones typed. */
   styleTyping: (patch: CharStyle) =>
     runner('style_typing', (options) => invoke<null>('style_typing', { patch }, options)),
+  /** Shows the selected characters of the text being typed with values the type bar is still choosing, as a dragged number, or as they are without any. */
+  previewTyping: (patch: CharStyle | null) =>
+    runner('preview_typing', (options) => invoke<null>('preview_typing', { patch }, options)),
+  /** What the type bar's ruby field does to the text being typed: it opens on the selected characters, or on the base the caret is in, sets their ruby, and closes. */
+  annotateTyping: (edit: RubyEdit) =>
+    runner('annotate_typing', (options) => invoke<null>('annotate_typing', { edit }, options)),
   /** Fits the page in the canvas, as the fit shortcut does. */
   fit: () => runner('fit', (options) => invoke<null>('fit', {}, options)),
   /** Zooms about the canvas's centre, `zoom` CSS pixels to a page pixel, as the status bar's slider sets it. */
   setZoom: (zoom: number) =>
     runner('set_zoom', (options) => invoke<null>('set_zoom', { zoom }, options)),
+  /** Puts the view upright, as Photoshop's Reset View and a double click on its Rotate View tool do. */
+  resetView: () => runner('reset_view', (options) => invoke<null>('reset_view', {}, options)),
   /** The selection the Layers panel made. */
   select: (layers: LayerId[]) =>
     runner('select', (options) => invoke<null>('select', { layers }, options)),
+  /** Brings a layer into view at the zoom the canvas has, as Find does with the text it finds. */
+  reveal: (layer: LayerId) =>
+    runner('reveal', (options) => invoke<null>('reveal', { layer }, options)),
   /** Moves the selection `dx` and `dy` page pixels with the Move tool, as Photoshop's arrow keys nudge it. */
   nudge: (dx: number, dy: number) =>
     runner('nudge', (options) => invoke<null>('nudge', { dx, dy }, options)),
-  /** Fills the area the marquee and the lasso marked with `model` after `prompt`, or the inpainter's own prompt when there's none, as Photoshop's Generative Fill does with the model its bar shows; `None` while no area is marked. The model is this run's only, in the settings' place. */
+  /** Fills the area the marquee, the lasso, and the magic wand marked with `model` after `prompt`, or the inpainter's own prompt when there's none, as Photoshop's Generative Fill does with the model its bar shows; `None` while no area is marked. The model is this run's only, in the settings' place. */
   fill: (prompt: string | null, model: Inpainter) =>
     runner('fill', (options) => invoke<RunId | null>('fill', { prompt, model }, options)),
-  /** Drops the area the marquee and the lasso marked, as Photoshop's Deselect does. */
+  /** Drops the area the marquee, the lasso, and the magic wand marked, as Photoshop's Deselect does. */
   deselect: () => runner('deselect', (options) => invoke<null>('deselect', {}, options)),
 }
 
@@ -1210,6 +1781,8 @@ export const events = {
     listen<LayerId[]>('selection', (event) => handler(event.payload)),
   selectionBounds: (handler: (payload: Bounds | null) => void): Promise<UnlistenFn> =>
     listen<Bounds | null>('selection_bounds', (event) => handler(event.payload)),
+  fitScale: (handler: (payload: number | null) => void): Promise<UnlistenFn> =>
+    listen<number | null>('fit_scale', (event) => handler(event.payload)),
   area: (handler: (payload: Bounds | null) => void): Promise<UnlistenFn> =>
     listen<Bounds | null>('area', (event) => handler(event.payload)),
   camera: (handler: (payload: Camera) => void): Promise<UnlistenFn> =>
@@ -1220,10 +1793,14 @@ export const events = {
     listen<Rgba>('color', (event) => handler(event.payload)),
   brushDiameter: (handler: (payload: number) => void): Promise<UnlistenFn> =>
     listen<number>('brush_diameter', (event) => handler(event.payload)),
+  tool: (handler: (payload: Tool) => void): Promise<UnlistenFn> =>
+    listen<Tool>('tool', (event) => handler(event.payload)),
   notice: (handler: (payload: Notice) => void): Promise<UnlistenFn> =>
     listen<Notice>('notice', (event) => handler(event.payload)),
   pipeline: (handler: (payload: PipelineEvent) => void): Promise<UnlistenFn> =>
     listen<PipelineEvent>('pipeline', (event) => handler(event.payload)),
   download: (handler: (payload: Transfer) => void): Promise<UnlistenFn> =>
     listen<Transfer>('download', (event) => handler(event.payload)),
+  chapter: (handler: (payload: Loading) => void): Promise<UnlistenFn> =>
+    listen<Loading>('chapter', (event) => handler(event.payload)),
 }

@@ -1,8 +1,9 @@
-use image::DynamicImage;
-use koharu_ml::{baberu_ocr::BaberuOcr, hayai_ocr::HayaiOcr, manga_ocr_ar::MangaOcrAr};
+use koharu_ml::hayai_ocr::HayaiOcr;
 use koharu_runtime::Device;
 use serde::{Deserialize, Serialize};
 use strum::{Display, VariantArray};
+
+use super::paddle_ocr_vl::PaddleOcrVl;
 
 /// The recognizers, by id in the section and by name.
 #[derive(
@@ -11,61 +12,24 @@ use strum::{Display, VariantArray};
 #[serde(rename_all = "kebab-case")]
 #[derive(specta::Type)]
 pub enum Recognizer {
-    #[strum(to_string = "Manga OCR AR")]
-    MangaOcrAr,
-    #[strum(to_string = "Baberu OCR")]
-    BaberuOcr,
     #[default]
     #[strum(to_string = "Hayai OCR")]
     HayaiOcr,
+    #[strum(to_string = "PaddleOCR-VL")]
+    PaddleOcrVl,
 }
 
 /// A recognizer, loaded.
-pub(super) type Model = Box<dyn Recognize + Send>;
-
-pub(super) trait Recognize {
-    /// Each image's text, in order.
-    fn inference(&self, images: &[DynamicImage]) -> anyhow::Result<Vec<String>>;
-
-    /// The language it reads, as a BCP 47 tag: `und` for one that reads
-    /// several and doesn't say which.
-    fn language(&self) -> &'static str;
-}
-
-impl Recognize for MangaOcrAr {
-    fn inference(&self, images: &[DynamicImage]) -> anyhow::Result<Vec<String>> {
-        MangaOcrAr::inference(self, images)
-    }
-
-    fn language(&self) -> &'static str {
-        "ja"
-    }
-}
-
-impl Recognize for BaberuOcr {
-    fn inference(&self, images: &[DynamicImage]) -> anyhow::Result<Vec<String>> {
-        BaberuOcr::inference(self, images)
-    }
-
-    fn language(&self) -> &'static str {
-        "ja"
-    }
-}
-
-impl Recognize for HayaiOcr {
-    fn inference(&self, images: &[DynamicImage]) -> anyhow::Result<Vec<String>> {
-        HayaiOcr::inference(self, images)
-    }
-
-    fn language(&self) -> &'static str {
-        "und"
-    }
+pub(super) enum Model {
+    /// The one on libtorch, which reads on the GPU thread.
+    HayaiOcr(Box<HayaiOcr>),
+    /// The one on llama.cpp, which reads on a thread of its own.
+    PaddleOcrVl(PaddleOcrVl),
 }
 
 pub(super) async fn load(model: Recognizer, device: &'static Device) -> anyhow::Result<Model> {
     Ok(match model {
-        Recognizer::MangaOcrAr => Box::new(MangaOcrAr::load(device).await?),
-        Recognizer::BaberuOcr => Box::new(BaberuOcr::load(device).await?),
-        Recognizer::HayaiOcr => Box::new(HayaiOcr::load(device).await?),
+        Recognizer::HayaiOcr => Model::HayaiOcr(Box::new(HayaiOcr::load(device).await?)),
+        Recognizer::PaddleOcrVl => Model::PaddleOcrVl(PaddleOcrVl::load().await?),
     })
 }

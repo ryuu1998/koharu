@@ -1,47 +1,44 @@
 //! A conversation kept inside a model's context window, with rig-memory's
 //! compaction: nothing in rig's agent runs it, so this does.
 
-use std::sync::Arc;
+use std::{borrow::Borrow, sync::Arc};
 
-use anyhow::{Context as _, Result, anyhow};
+use anyhow::{Context as _, Error, Result};
 use rig_core::{
-    catalog::ModelSpec,
+    catalog::{ModelSpec, ReasoningSupport},
     completion::{Message, Usage},
     conversation::Conversation,
     driver::DynModel,
     operation::Completion,
 };
 use rig_memory::{
-    CompactReason, CompactionPolicy, NearWindow, Summarizer, SummaryPrompts, apply_summary,
-    estimate_tokens, summarized_prefix, summary_author, summary_state,
+    CompactionCut, CompactionSettings, apply_summary, extract_summary, find_cut_point,
+    may_keep_from, message_estimate, plan_compaction_at, summarized_prefix, summary_author,
+    summary_request,
 };
 
 use crate::TRANSLATION;
 
+/// The smallest window a summary is asked for in. rig leaves 4,096 tokens of it
+/// for the reply and 4,096 for an estimate that falls short, so in 8,192 the
+/// request holds none of the conversation (`summary_request`,
+/// crates/rig-memory/src/compaction.rs at d9e6da6c). This leaves the messages
+/// as much as the reply.
+const SUMMARY_WINDOW: u32 = 3 * 4_096;
+
 /// A conversation that fits the model it's sent to.
 ///
 /// It's kept in memory; where a conversation is saved isn't decided.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct Context {
     conversation: Conversation,
-    prompts: SummaryPrompts,
     /// The tokens a provider last reported, and how many messages they cover.
-    /// rig's estimate of 4 bytes a token undercounts Japanese and Chinese, so
-    /// it only stands in for what comes after them.
+    /// rig's estimate of 4 bytes a token undercounts Japanese and Chinese,
+    /// so it only stands in for what comes after them.
     count: Option<(u64, usize)>,
 }
 
 impl Context {
-    /// An empty conversation, summarized as `prompts` ask. rig's own, the
-    /// default, are written for a coding agent.
-    #[must_use]
-    pub fn new(prompts: SummaryPrompts) -> Self {
-        Self {
-            prompts,
-            ..Self::default()
-        }
-    }
-
     /// What the next request sends as its history.
     #[must_use]
     pub fn messages(&self) -> &[Arc<Message>] {
@@ -62,98 +59,96 @@ impl Context {
         }
     }
 
-    /// Makes room if the next request wouldn't leave the model's reserve free:
-    /// clears old tool outputs, then compacts older messages if that isn't
-    /// enough. A model with no known limit is never over; `compact` with
-    /// [`CompactReason::Overflow`] answers its refusal.
-    pub async fn fit(&mut self, model: &DynModel<Completion>) -> Result<()> {
-        let spec = spec(model)?.clone();
-        let policy = policy(&self.prompts, &spec);
-        if !policy.over_threshold(self.tokens(), &spec) {
-            return Ok(());
+    /// Compacts if a request that goes on with `next` wouldn't leave the model's
+    /// reserve free. A model with no known limit is never over; [`Self::compact`]
+    /// answers its refusal. As in rig's own agent, a summary that fails leaves
+    /// the conversation as it was.
+    pub async fn fit(&mut self, model: &DynModel<Completion>, next: &Message) {
+        let Some(spec) = model.spec() else {
+            return;
+        };
+        let tokens = self.tokens() + estimate_tokens(&[next]);
+        let over = spec
+            .input_limit()
+            .is_some_and(|limit| compaction(spec).should_compact(tokens, limit.into()));
+        if over && let Err(error) = self.compact_with(model, spec, false).await {
+            tracing::warn!("{error:#}");
         }
-        let cleared = policy
-            .clearing
-            .clear_conversation(&mut self.conversation, summary_author());
-        if cleared.results > 0 {
-            self.count = None;
-        }
-        if !policy.over_threshold(self.tokens(), &spec) {
-            return Ok(());
-        }
-        self.compact_with(model, &spec, &CompactReason::Threshold)
-            .await
     }
 
-    /// Compacts now, because the user asked or the model refused the
-    /// request.
-    pub async fn compact(
-        &mut self,
-        model: &DynModel<Completion>,
-        reason: CompactReason,
-    ) -> Result<()> {
-        let spec = spec(model)?.clone();
-        self.compact_with(model, &spec, &reason).await
+    /// Compacts now, because the model refused the request as too long.
+    pub async fn compact(&mut self, model: &DynModel<Completion>) -> Result<()> {
+        let spec = model
+            .spec()
+            .context("the model says nothing of its limits")?;
+        self.compact_with(model, spec, true).await
     }
 
-    /// Summarizes older messages, or, for a model whose spec says it only
-    /// translates, which can't summarize, drops them at the same cut, keeping
+    /// Summarizes older messages, or drops them for a model that can't, keeping
     /// the newest.
     async fn compact_with(
         &mut self,
         model: &DynModel<Completion>,
         spec: &ModelSpec,
-        reason: &CompactReason,
+        refused: bool,
     ) -> Result<()> {
-        if spec.details.kind.as_deref() != Some(TRANSLATION) {
-            return self.summarize(model, spec, reason).await;
+        let keep = self.keep(spec, refused);
+        if !summarizes(spec) {
+            self.drop_turns(keep);
+            return Ok(());
         }
-        let policy = policy(&self.prompts, spec);
-        let from = summarized_prefix(&self.conversation);
         let messages = self.conversation.messages();
-        // rig-memory may cut at a reply, but a reply stays with the turn it
-        // answers.
-        let upto = policy
-            .cut(messages, from, reason, Some(spec))
-            .and_then(|upto| {
-                messages[..=upto]
-                    .iter()
-                    .rposition(|message| matches!(**message, Message::User { .. }))
-            })
-            .filter(|&upto| upto > from);
-        if let Some(upto) = upto {
-            self.conversation
-                .splice(..upto, std::iter::empty(), summary_author());
+        let end = messages.len();
+        let range = (summarized_prefix(&self.conversation), end);
+        let mut cut = find_cut_point(messages, range, keep);
+        // A last message that fills what's kept would be refused again.
+        if refused && cut + 1 == end {
+            cut = end;
+        }
+        let Some(plan) = plan_compaction_at(&self.conversation, cut) else {
+            return Ok(());
+        };
+        let summary = summarize(&plan, model, spec)
+            .await
+            .context("couldn't summarize the conversation")?;
+        if apply_summary(&mut self.conversation, &plan.replaces, &summary).is_some() {
             self.count = None;
         }
         Ok(())
     }
 
-    async fn summarize(
-        &mut self,
-        model: &DynModel<Completion>,
-        spec: &ModelSpec,
-        reason: &CompactReason,
-    ) -> Result<()> {
-        let policy = policy(&self.prompts, spec);
-        let state = summary_state(&self.conversation);
-        let plan = policy
-            .plan_summary(&self.conversation, &state, reason, spec)
-            .map_err(|error| anyhow!("{error}"))?;
-        let Some(plan) = plan else {
-            return Ok(());
-        };
-        let response = model
-            .call(plan.request)
-            .await
-            .context("couldn't summarize the conversation")?;
-        let mut next = plan.state;
-        next.summary =
-            Summarizer::summary_text(&response).context("couldn't summarize the conversation")?;
-        if apply_summary(&mut self.conversation, plan.keep_from, &next).is_some() {
+    /// Drops the oldest turns, keeping about `keep` tokens of the newest and at
+    /// least the last turn.
+    fn drop_turns(&mut self, keep: u64) {
+        let messages = self.conversation.messages();
+        let cut = find_cut_point(messages, (0, messages.len()), keep);
+        // The cut may be at a reply, but a reply stays with the turn it answers,
+        // and so do its tool calls' results, which are user messages too.
+        let turn = (1..messages.len()).rfind(|&at| {
+            at <= cut
+                && matches!(*messages[at], Message::User { .. })
+                && may_keep_from(messages, at)
+        });
+        if let Some(turn) = turn {
+            self.conversation
+                .splice(..turn, std::iter::empty(), summary_author());
             self.count = None;
         }
-        Ok(())
+    }
+
+    /// How many tokens of the newest messages a compaction keeps, as rig
+    /// estimates them, which can make fewer of Japanese and Chinese than the
+    /// provider counted.
+    fn keep(&self, spec: &ModelSpec, refused: bool) -> u64 {
+        let estimate = estimate_tokens(self.messages());
+        let keep = compaction(spec).keep_recent_tokens;
+        let keep = (keep * estimate / self.tokens().max(1)).clamp(keep / 4, keep);
+        // What the model refused gets shorter, even if it would all be kept.
+        if refused {
+            keep.min(estimate / 2)
+        } else {
+            keep
+        }
     }
 
     /// About how many tokens the next request's history takes.
@@ -166,39 +161,64 @@ impl Context {
             None => estimate_tokens(messages),
         }
     }
-
-    /// How the conversation keeps inside the window of the model `spec`
-    /// describes, which an agent loop clears its tool output by.
-    pub fn policy(&self, spec: &ModelSpec) -> CompactionPolicy {
-        policy(&self.prompts, spec)
-    }
-}
-
-/// What every model here carries.
-pub(crate) fn spec(model: &DynModel<Completion>) -> Result<&ModelSpec> {
-    model.spec().context("the model says nothing of its limits")
 }
 
 /// rig's defaults, which assume a large window (16,384 tokens reserved and
-/// 20,000 of tool output kept), capped at a quarter of this model's, so a small
-/// local model still works. rig caps the messages it keeps the same way.
-fn policy(prompts: &SummaryPrompts, spec: &ModelSpec) -> CompactionPolicy {
-    let mut policy = CompactionPolicy {
-        near_window: NearWindow::Clear,
-        ..CompactionPolicy::default()
-    };
-    policy.summarizer.prompts = prompts.clone();
+/// 20,000 of the newest kept), capped at a quarter of this model's, so a small
+/// local model still works.
+pub fn compaction(spec: &ModelSpec) -> CompactionSettings {
+    let mut settings = CompactionSettings::default();
     if let Some(limit) = spec.input_limit() {
         let quarter = u64::from(limit) / 4;
-        policy.summarizer.limits.reserve = policy.summarizer.limits.reserve.min(quarter);
-        policy.clearing.keep_tokens = policy.clearing.keep_tokens.min(quarter as usize);
+        settings.reserve_tokens = settings.reserve_tokens.min(quarter);
+        settings.keep_recent_tokens = settings.keep_recent_tokens.min(quarter);
     }
-    policy
+    settings
+}
+
+/// Whether the model `spec` describes can summarize a conversation: one that
+/// only translates can't, nor one with too small a window.
+fn summarizes(spec: &ModelSpec) -> bool {
+    spec.details.kind.as_deref() != Some(TRANSLATION)
+        && spec
+            .context_window
+            .or(spec.input_limit())
+            .is_none_or(|window| window >= SUMMARY_WINDOW)
+}
+
+/// rig's estimate of `messages`' tokens, as a [`compaction`] counts what it
+/// keeps: without the 4 rig otherwise adds to each message.
+pub fn estimate_tokens(messages: &[impl Borrow<Message>]) -> u64 {
+    messages
+        .iter()
+        .map(|message| message_estimate(message.borrow()).saturating_sub(4) as u64)
+        .sum()
+}
+
+/// What `plan` summarizes, in one call.
+async fn summarize(
+    plan: &CompactionCut,
+    model: &DynModel<Completion>,
+    spec: &ModelSpec,
+) -> Result<String> {
+    let previous = plan.previous.as_deref();
+    let mut request = summary_request(&plan.messages, (previous, ""), spec, None, None)?;
+    // rig asks a model whose reasoning levels it doesn't know for a low one,
+    // which a local model would think at and a hosted one may refuse.
+    if matches!(spec.reasoning, ReasoningSupport::Unknown { .. }) {
+        request.options.reasoning = None;
+    }
+    let response = model.stream(request)?.finish().await?;
+    extract_summary(&response).map_err(Error::msg)
 }
 
 #[cfg(test)]
 mod tests {
-    use rig_core::message::{CallId, LocalCallId, ToolName};
+    use rig_core::{
+        completion::AssistantContent,
+        message::{CallId, LocalCallId, ToolName},
+    };
+    use serde_json::json;
 
     use super::*;
     use crate::local::{
@@ -212,15 +232,17 @@ mod tests {
         usage
     }
 
-    fn long(bytes: usize) -> String {
-        "x".repeat(bytes)
+    fn turns(count: usize, text: &str) -> Vec<Message> {
+        (0..count)
+            .flat_map(|_| [Message::user(text), Message::assistant(text)])
+            .collect()
     }
 
     #[test]
     fn only_the_first_reply_in_a_batch_sets_the_count() {
         let mut context = Context::default();
         let first = vec![Message::user("One."), Message::assistant("A.")];
-        let second = vec![Message::user(long(4000)), Message::assistant("B.")];
+        let second = vec![Message::user("x".repeat(4000)), Message::assistant("B.")];
         let estimate = estimate_tokens(&second);
         context.record([(first, usage(100)), (second, usage(100))]);
         assert_eq!(context.tokens(), 100 + estimate);
@@ -229,7 +251,7 @@ mod tests {
     #[test]
     fn with_no_usage_it_estimates() {
         let mut context = Context::default();
-        let messages = vec![Message::user(long(4000))];
+        let messages = vec![Message::user("x".repeat(4000))];
         let estimate = estimate_tokens(&messages);
         context.record([(messages, Usage::default())]);
         assert_eq!(context.tokens(), estimate);
@@ -241,45 +263,52 @@ mod tests {
         let script = scripted(Some(&FUNCTION_TAGS), 8192, Vec::new());
         let mut context = Context::default();
         context.record([(vec![Message::user("Hi.")], usage(10))]);
-        context.fit(&script.model).await.unwrap();
+        context.fit(&script.model, &Message::user("Go on.")).await;
         assert_eq!(context.messages().len(), 1);
     }
 
     #[tokio::test]
-    async fn old_tool_outputs_go_before_anything_is_summarized() {
-        let script = scripted(Some(&FUNCTION_TAGS), 4000, Vec::new());
-        let call = CallId::Local(LocalCallId::new());
-        let name = ToolName::new("get_page").unwrap();
+    async fn older_messages_are_summarized() {
+        let script = scripted(
+            Some(&FUNCTION_TAGS),
+            SUMMARY_WINDOW,
+            vec![Ok("The story so far.")],
+        );
         let mut context = Context::default();
-        context.record([(
-            vec![
-                Message::user("Read it."),
-                Message::tool_result(call, name, long(16_000)),
-                Message::assistant("Read."),
-                Message::user("Thanks."),
-            ],
-            Usage::default(),
-        )]);
-        context.fit(&script.model).await.unwrap();
-        assert_eq!(context.messages().len(), 4);
-        assert!(context.tokens() < 3000);
-    }
-
-    #[tokio::test]
-    async fn older_messages_are_summarized_when_clearing_is_not_enough() {
-        let script = scripted(Some(&FUNCTION_TAGS), 4000, vec![Ok("The story so far.")]);
-        let mut context = Context::default();
-        let messages = (0..40)
-            .flat_map(|_| [Message::user(long(1000)), Message::assistant(long(1000))])
-            .collect();
-        context.record([(messages, Usage::default())]);
-        context.fit(&script.model).await.unwrap();
+        context.record([(turns(40, &"x".repeat(1000)), Usage::default())]);
+        context.fit(&script.model, &Message::user("Go on.")).await;
         assert!(context.messages().len() < 80);
         let Message::User { content } = &*context.messages()[0] else {
             panic!("a summary");
         };
         assert!(format!("{content:?}").contains("The story so far."));
-        assert!(context.tokens() < 3000);
+        assert!(context.tokens() < 4000);
+        let prompts = script.prompts.lock().unwrap();
+        assert!(prompts[0].contains("[User]: xxx"));
+    }
+
+    /// rig's estimate of these messages is three quarters of what they take,
+    /// and by it 37 of them would be kept.
+    #[tokio::test]
+    async fn japanese_is_kept_by_what_the_provider_counted() {
+        let script = scripted(Some(&FUNCTION_TAGS), 32_768, vec![Ok("これまでの話。")]);
+        let mut context = Context::default();
+        context.record([(turns(42, &"あ".repeat(300)), usage(25_200))]);
+        context.fit(&script.model, &Message::user("次。")).await;
+        assert!(
+            context.messages().len() < 32,
+            "{}",
+            context.messages().len()
+        );
+    }
+
+    #[tokio::test]
+    async fn a_summary_that_fails_leaves_the_conversation_as_it_was() {
+        let script = scripted(Some(&FUNCTION_TAGS), SUMMARY_WINDOW, vec![Ok(" ")]);
+        let mut context = Context::default();
+        context.record([(turns(40, &"x".repeat(1000)), Usage::default())]);
+        context.fit(&script.model, &Message::user("Go on.")).await;
+        assert_eq!(context.messages().len(), 80);
     }
 
     #[tokio::test]
@@ -287,11 +316,8 @@ mod tests {
         // An empty script: asking the model for a summary panics its thread.
         let script = scripted_kind(Some(&FUNCTION_TAGS), Some(TRANSLATION), 4000, Vec::new());
         let mut context = Context::default();
-        let messages = (0..40)
-            .flat_map(|_| [Message::user(long(1000)), Message::assistant(long(1000))])
-            .collect();
-        context.record([(messages, Usage::default())]);
-        context.fit(&script.model).await.unwrap();
+        context.record([(turns(40, &"x".repeat(1000)), Usage::default())]);
+        context.fit(&script.model, &Message::user("Go on.")).await;
         // The newest pages stay whole, each turn with its reply.
         let kept = context.messages();
         assert!(kept.len() < 80 && kept.len() % 2 == 0, "{}", kept.len());
@@ -299,18 +325,34 @@ mod tests {
         assert!(context.tokens() < 3000);
     }
 
+    /// A tool's result is a user message, but starts no turn.
+    #[tokio::test]
+    async fn a_window_too_small_to_summarize_in_drops_whole_turns() {
+        // An empty script: asking the model for a summary panics its thread.
+        let script = scripted(Some(&FUNCTION_TAGS), 8192, Vec::new());
+        let name = ToolName::new("get_page").unwrap();
+        let call = AssistantContent::tool_call("1", name.clone(), json!({}));
+        let id = CallId::Local(LocalCallId::new());
+        let mut messages = turns(20, &"x".repeat(1000));
+        messages.extend([
+            Message::user("Read the page."),
+            Message::from(call),
+            Message::tool_result(id, name, "A page."),
+            Message::assistant("x".repeat(10_000)),
+        ]);
+        let mut context = Context::default();
+        context.record([(messages, Usage::default())]);
+        context.fit(&script.model, &Message::user("Go on.")).await;
+        assert_eq!(context.messages().len(), 4);
+        assert_eq!(*context.messages()[0], Message::user("Read the page."));
+    }
+
     #[tokio::test]
     async fn a_model_that_refused_gets_a_shorter_conversation() {
         let script = scripted(Some(&FUNCTION_TAGS), 400_000, vec![Ok("The story so far.")]);
         let mut context = Context::default();
-        let messages = (0..4)
-            .flat_map(|_| [Message::user("Page."), Message::assistant("Answer.")])
-            .collect();
-        context.record([(messages, usage(10))]);
-        context
-            .compact(&script.model, CompactReason::Overflow)
-            .await
-            .unwrap();
+        context.record([(turns(4, "Page."), usage(10))]);
+        context.compact(&script.model).await.unwrap();
         assert!(context.messages().len() < 8);
     }
 
@@ -320,10 +362,10 @@ mod tests {
             let vendor = rig_core::providers::registry::ProviderId::declare("test").unwrap();
             ModelSpec::new(vendor, "test").with_context_window(tokens)
         };
-        let small = policy(&SummaryPrompts::default(), &window(4000));
-        assert_eq!(small.summarizer.limits.reserve, 1000);
-        assert_eq!(small.clearing.keep_tokens, 1000);
-        let large = policy(&SummaryPrompts::default(), &window(1_000_000));
-        assert_eq!(large.summarizer.limits.reserve, 16_384);
+        let small = compaction(&window(4000));
+        assert_eq!(small.reserve_tokens, 1000);
+        assert_eq!(small.keep_recent_tokens, 1000);
+        let large = compaction(&window(1_000_000));
+        assert_eq!(large.reserve_tokens, 16_384);
     }
 }

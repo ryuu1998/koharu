@@ -4,34 +4,50 @@
 
 use std::{
     collections::HashMap,
+    io::{self, Cursor},
     sync::{Arc, OnceLock},
 };
 
 use anyhow::{Result, bail};
-use image::RgbaImage;
+use image::{ImageReader, Limits, RgbaImage};
 use koharu_scene::{Offset, PixelFormat, Tile, Tiles};
-use kurbo::{Affine, Rect, Vec2};
+use kurbo::{Affine, Point, Rect, Vec2};
 use rayon::prelude::*;
 use vello_gpu::{PixelMetadata, Pixmap, peniko::ImageAlphaType};
 
 /// The longest side of a surface the renderer draws or decodes.
 const MAX_SIDE: u32 = 32_768;
 
+/// The most pixels a surface the renderer draws or decodes has, a gigabyte of
+/// RGBA.
+const MAX_PIXELS: u64 = 1 << 28;
+
 /// The smallest level kept: a view zoomed out further samples it.
 const SMALLEST: u32 = 512;
 
 /// Fails for a surface past the renderer's limits: an empty one, one longer
-/// than `MAX_SIDE`, or one of more than 2^28 pixels, a gigabyte of RGBA.
+/// than `MAX_SIDE`, or one of more than `MAX_PIXELS`.
 pub(crate) fn check_size(width: u32, height: u32) -> Result<()> {
     if width == 0
         || height == 0
         || width > MAX_SIDE
         || height > MAX_SIDE
-        || u64::from(width) * u64::from(height) > 1 << 28
+        || u64::from(width) * u64::from(height) > MAX_PIXELS
     {
         bail!("a {width}×{height} surface is past the renderer's limits");
     }
     Ok(())
+}
+
+/// A reader of the image `bytes` hold that may allocate the largest surface
+/// in RGBA, where image's default of 512 MiB refuses some `check_size`
+/// passes. A decoder past it, such as a 16-bit one of as many pixels, fails.
+pub fn image_reader(bytes: &[u8]) -> io::Result<ImageReader<Cursor<&[u8]>>> {
+    let mut reader = ImageReader::new(Cursor::new(bytes)).with_guessed_format()?;
+    let mut limits = Limits::default();
+    limits.max_alloc = Some(MAX_PIXELS * 4);
+    reader.limits(limits);
+    Ok(reader)
 }
 
 /// One layer's pixels, placed at `origin` in the layer's own pixel space.
@@ -81,6 +97,21 @@ impl Pixels {
         ))
     }
 
+    /// Whether the pixel at `at`, in the layer's own pixel space, has any
+    /// alpha.
+    pub fn paints(&self, at: Point) -> bool {
+        let (x, y) = (
+            at.x.floor() - f64::from(self.origin.x),
+            at.y.floor() - f64::from(self.origin.y),
+        );
+        if !(0.0..f64::from(self.width)).contains(&x) || !(0.0..f64::from(self.height)).contains(&y)
+        {
+            return false;
+        }
+        let index = y as usize * self.width as usize + x as usize;
+        self.nth(0).data_as_u8_slice()[index * 4 + 3] > 0
+    }
+
     /// What the full-size pixels and their levels take, for the cache.
     pub fn bytes(&self) -> u64 {
         u64::from(self.width) * u64::from(self.height) * 4 * 4 / 3
@@ -111,9 +142,9 @@ impl Pixels {
 }
 
 /// Halves a level, averaging each 2×2 block of premultiplied pixels. An odd
-/// side rounds up, and the block's pixels past it count as transparent: a
-/// level draws at exactly half the scale of the one before, so its last
-/// column or row reaches past the image and covers only half its area.
+/// side rounds up, repeating its last column or row: a level draws at exactly
+/// half the scale of the one before, so it reaches past the image, and the
+/// painter fills only the image's own rectangle with it.
 // fast_image_resize keeps this grid only on a padded copy, which on an odd
 // side costs as much as its SIMD saves.
 fn half(pixmap: &Pixmap) -> Pixmap {
@@ -125,21 +156,16 @@ fn half(pixmap: &Pixmap) -> Pixmap {
     data.par_chunks_exact_mut(half_width * 4)
         .enumerate()
         .for_each(|(y, row)| {
-            let rows = [2 * y, 2 * y + 1].map(|sy| {
-                source
-                    .get(sy * stride..(sy + 1) * stride)
-                    .map(|row| row.as_chunks::<4>().0)
-            });
-            for (x, pixel) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-                let mut sum = [0u32; 4];
-                for source in rows.iter().flatten() {
-                    for value in [2 * x, 2 * x + 1].iter().filter_map(|sx| source.get(*sx)) {
-                        for (total, channel) in sum.iter_mut().zip(value) {
-                            *total += u32::from(*channel);
-                        }
-                    }
+            // Two pixels at a time, the last of an odd width alone.
+            let [upper, lower] = [2 * y, (2 * y + 1).min(height - 1)]
+                .map(|sy| source[sy * stride..(sy + 1) * stride].chunks(8));
+            let pixels = row.as_chunks_mut::<4>().0.iter_mut();
+            for ((pixel, upper), lower) in pixels.zip(upper).zip(lower) {
+                for (at, channel) in pixel.iter_mut().enumerate() {
+                    let [upper, lower] = [upper, lower]
+                        .map(|two| u32::from(two[at]) + u32::from(two[two.len() - 4 + at]));
+                    *channel = ((upper + lower) / 4) as u8;
                 }
-                *pixel = sum.map(|total| (total / 4) as u8);
             }
         });
     Pixmap::from_parts(
@@ -317,13 +343,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_halved_odd_side_covers_only_the_image() {
+    fn a_halved_odd_side_repeats_its_last_column() {
         let image = RgbaImage::from_pixel(3, 2, image::Rgba([200, 100, 50, 255]));
         let half = half(&Pixels::new(Offset::default(), image).nth(0));
         assert_eq!((half.width(), half.height()), (2, 1));
         let pixels = half.data_as_u8_slice();
         assert_eq!(pixels[..4], [200, 100, 50, 255]);
-        // Premultiplied: half the area, so half of each channel.
-        assert_eq!(pixels[4..], [100, 50, 25, 127]);
+        assert_eq!(pixels[4..], [200, 100, 50, 255]);
     }
 }

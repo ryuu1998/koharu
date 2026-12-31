@@ -6,6 +6,7 @@
 //! mask, as Photoshop keeps a Generative Fill result whole under its layer
 //! mask, so painting or hiding the mask shows more of it.
 
+mod align;
 mod flat;
 mod model;
 mod read;
@@ -31,7 +32,7 @@ use self::{
     windows::{Region, Window},
 };
 use super::{Task, action, key};
-use crate::{Area, PipelineConfig, Stage};
+use crate::{Area, Onto, PipelineConfig, Stage};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -67,16 +68,18 @@ impl Default for InpainterConfig {
     }
 }
 
-/// A painted area to inpaint, and its own prompt.
+/// A painted area to inpaint, its own prompt, and where its result goes.
 pub(crate) struct AreaWork {
     pub(crate) area: Area,
     pub(crate) prompt: Option<String>,
+    pub(crate) onto: Onto,
 }
 
 /// A page's scan as it's being filled, and what the model redraws in it.
 struct Work {
     image: RgbImage,
-    /// What the model redraws, over the page.
+    /// What the model redraws, with the letterings the run leaves, over the
+    /// page.
     mask: GrayImage,
     regions: Vec<Region>,
     target: Target,
@@ -101,9 +104,9 @@ struct Cleanup {
     old: Tiles,
     rect: Rect,
     mask: GrayImage,
-    /// The tier that filled it, or `None` when the model redraws it.
+    /// The tier that filled it, or `None` when the model redraws any of it.
     fill: Option<Fill>,
-    /// Its region, when the model redraws it.
+    /// Its region, when the model redraws any of it.
     region: Option<usize>,
 }
 
@@ -132,6 +135,7 @@ pub(crate) async fn inpaint(
     let model = config.inpainter.model;
     // An area's own prompt names its layer, as Photoshop names a Generative
     // Fill's layer after its prompt.
+    let onto = area.as_ref().map_or(Onto::New, |area| area.onto);
     let own = area.and_then(|area| area.prompt.clone());
     let name = own.clone().unwrap_or_default();
     let prompt = own.unwrap_or_else(|| config.inpainter.prompt.clone());
@@ -159,8 +163,8 @@ pub(crate) async fn inpaint(
     let parameters = (!prompt.trim().is_empty()).then(|| serde_json::json!({"prompt": prompt}));
     let made = action("c2pa.created", &model.to_string(), parameters);
     member
-        .apply(Stage::Inpaint, move |project| {
-            write::ops(project, page, work, &made, &name)
+        .apply(Stage::Inpaint, move |session| {
+            write::ops(session, page, work, onto, &made, &name)
         })
         .await
 }
