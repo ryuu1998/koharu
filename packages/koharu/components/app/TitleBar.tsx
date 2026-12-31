@@ -103,12 +103,14 @@ export function TitleBar() {
   const selectedPages = useKoharuStore((state) => state.selectedPages)
   const setSettingsOpen = useKoharuStore((state) => state.setSettingsOpen)
   const settingsOpen = useKoharuStore((state) => state.settingsOpen)
+  const batchOpen = useKoharuStore((state) => state.batchOpen)
+  const setBatchOpen = useKoharuStore((state) => state.setBatchOpen)
   const reading = useKoharuStore((state) => state.reading)
   const setReading = useKoharuStore((state) => state.setReading)
   // Undo, Redo, Select All Layers and Delete act on the editor's page, Paste shows the page it
   // adds there, and the View menu changes how the editor shows it, so, as their shortcuts, only
   // while it shows. The reader draws its pages on the same canvas, fit and as they are.
-  const covered = settingsOpen || reading
+  const covered = settingsOpen || reading || batchOpen
   const { importPages, importing } = useImportPages()
   const paste = usePaste()
   const updateCheck = useMutation({ mutationFn: () => checkForUpdates(true) })
@@ -416,6 +418,14 @@ export function TitleBar() {
             </MenubarContent>
           </MenubarMenu>
         </Menubar>
+        <button
+          type='button'
+          aria-pressed={batchOpen && !settingsOpen}
+          onClick={() => setBatchOpen(!batchOpen || settingsOpen)}
+          className='relative z-10 ml-1 rounded px-2 py-1 text-[11px] text-muted-foreground hover:bg-primary/10 aria-pressed:text-foreground'
+        >
+          {t('batch.tab')}
+        </button>
 
         <div className='min-w-0 flex-1' />
         <div className='pointer-events-none absolute inset-y-0 left-1/2 flex max-w-[40vw] min-w-16 -translate-x-1/2 items-center justify-center px-3 text-[11px] text-muted-foreground select-none'>
@@ -434,7 +444,7 @@ export function TitleBar() {
           )}
         </div>
 
-        {project && !settingsOpen && (
+        {project && !settingsOpen && !batchOpen && (
           <ToggleGroup
             value={[reading ? 'read' : 'edit']}
             onValueChange={([next]) => next && setReading(next === 'read')}

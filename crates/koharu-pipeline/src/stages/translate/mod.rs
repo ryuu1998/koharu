@@ -23,17 +23,23 @@ use icu_experimental::displaynames::{
 use icu_locale::LocaleExpander;
 use icu_locale_core::{LanguageIdentifier, Locale, langid, subtags::language};
 use indoc::formatdoc;
-use koharu_llm::rig::{completion::Reasoning, driver::DynModel};
+use koharu_llm::rig::completion::Reasoning;
 use koharu_scene::{Block, LayerId, Op, PageId, Project};
 use serde::{Deserialize, Deserializer, Serialize, de::Error as _};
 use serde_json::{Value, json};
-use tokio::sync::OwnedMutexGuard;
+use tokio::sync::{OwnedMutexGuard, oneshot};
 use tracing::{Instrument as _, info_span};
 
-pub(crate) use self::conversation::{Conversation, Conversations};
 use self::{conversation::Exchange, turn::Turn};
+pub(crate) use self::{
+    conversation::{Conversation, Conversations},
+    model::{PAGES, apart},
+};
 use super::{Member, Stopped, Task, action, key, writable};
-use crate::{PipelineConfig, Stage};
+use crate::{
+    PipelineConfig, Stage,
+    gpu::{self, Gpu},
+};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -77,6 +83,10 @@ impl Default for TranslatorConfig {
     }
 }
 
+/// How many of the pages translated before it a page of an independent run
+/// shows one of Koharu's models.
+const EXAMPLES: usize = 2;
+
 /// The system prompt: Index-Translate's structured-data template in English,
 /// as bilibili/Index-Translate's `docs/prompts.md` gives it
 /// (93ac63774d1c6939aec05e6f0f191bf90f225365, Apache-2.0), for the JSON the
@@ -97,6 +107,56 @@ fn system(config: &TranslatorConfig) -> Result<String> {
             instructions = instructions,
         },
     })
+}
+
+/// The system prompt a chapter's file name is translated by, in the form
+/// groups that release manga name their files.
+fn naming(config: &TranslatorConfig) -> Result<String> {
+    Ok(formatdoc! {r#"
+        Each message is a JSON object holding a manga chapter's file name, as `(event) [circle (artist)] title (series) [language]` or with fewer parts, often just `[artist] title`. Rewrite the name for {target} readers, keeping the order, the brackets, and the parts it has:
+        - Title, the part outside the brackets: translate all of it into {target}, also when it's Japanese written in Latin letters, leaving no Japanese word but a character's name. 第3話 in it is Chapter 3.
+        - Event, circle, and artist: write them in Latin letters as they're read, and don't translate them.
+        - Series: use its official {target} name.
+        - A tag naming a language or a translation, such as [英訳] or [中国翻訳]: write [{target}].
+        - Any other tag: translate it, such as [DL版] as [Digital].
+        - Leave numbers and codes, such as (C105), and what's right already as they are. Add nothing.
+        For example, into English:
+        (例大祭22) [猫屋 (山田花子)] 雨の日の約束 (ブルーアーカイブ) [英訳] becomes (Reitaisai 22) [Nekoya (Yamada Hanako)] A Promise on a Rainy Day (Blue Archive) [English]
+        (C105) [Nekoya (Yamada Hanako)] Ame no Hi no Yakusoku (Blue Archive) [English] becomes (C105) [Nekoya (Yamada Hanako)] A Promise on a Rainy Day (Blue Archive) [English]
+        [Yamada Hanako] Ame no Hi no Yakusoku becomes [Yamada Hanako] A Promise on a Rainy Day
+        Output only the JSON object with the same key, without any explanation."#,
+        target = name(&config.target)?,
+    })
+}
+
+/// A chapter's file name, without its extension, translated by the model that
+/// translates its pages.
+pub(crate) async fn title(gpu: &Gpu, config: &PipelineConfig, title: String) -> Result<String> {
+    let translator = &config.translator;
+    let mut conversation = Conversation::default();
+    let model = match key(Stage::Translate, config) {
+        Some(key) => {
+            let (config, (sender, receiver)) = (translator.clone(), oneshot::channel());
+            // Batch, which asks, has it loaded for its pages.
+            gpu.run(gpu::Turn::Upkeep, move |models| {
+                let _ = sender.send(model::local(models, &key, &config, true));
+            });
+            receiver.await??
+        }
+        None => conversation.hosted(translator).await?,
+    };
+    let texts = [title];
+    let answer = Turn::new(
+        naming(translator)?,
+        target_lang(&translator.target),
+        &texts,
+        None,
+        translator.reasoning,
+    )
+    .take(&mut conversation, &[], &model)
+    .instrument(info_span!("title"))
+    .await?;
+    answer.into_iter().next().context("no title")
 }
 
 fn target<'de, D: Deserializer<'de>>(deserializer: D) -> Result<LanguageIdentifier, D::Error> {
@@ -128,19 +188,28 @@ pub(crate) async fn translate(
         page(&read, vision, &target)
     })
     .await??;
-    let Some(page) = page else {
+    let Some(mut page) = page else {
         return Ok(());
     };
     let conversation = &mut *conversation;
+    if conversation.alone {
+        // A small model needs a page to go by: without one, PLaMo 3 Translate
+        // 2B gave one of 12 pages back untranslated, however it was asked.
+        let kept = match key(Stage::Translate, config) {
+            Some(_) => EXAMPLES,
+            None => 0,
+        };
+        let left = page.history.len().saturating_sub(kept);
+        page.history.drain(..left);
+    }
     let model = match key(Stage::Translate, config) {
         // A local model loads on the GPU thread, which only hands it over:
         // its engine runs on a thread of its own, so the turn waits off the
         // GPU thread, and the other stages go on.
         Some(key) => {
-            let (reference, images) = (translator.model.clone(), translator.vision);
+            let (config, alone) = (translator.clone(), conversation.alone);
             task.inference(&[member], move |models| {
-                let model = models.get(&key, |_| model::load(&reference, images))?;
-                Ok(DynModel::clone(model))
+                model::local(models, &key, &config, alone)
             })
             .await?
         }

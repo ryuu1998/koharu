@@ -67,6 +67,15 @@ pub const VENDORS: &[&str] = &[
     openai_compatible::PROVIDER_NAME,
 ];
 
+/// Whether `vendor` is a server of the user's own, which can say nothing for
+/// minutes while it loads a model or reads a long prompt.
+pub fn own_server(vendor: &str) -> bool {
+    matches!(
+        vendor,
+        ollama::PROVIDER_NAME | lm_studio::PROVIDER_NAME | openai_compatible::PROVIDER_NAME
+    )
+}
+
 /// Whether `vendor` has its key or its sign-in, which Antigravity's program
 /// keeps itself.
 pub async fn connected(vendor: &str) -> Result<bool> {

@@ -322,6 +322,7 @@ impl App {
             Request {
                 target,
                 stages,
+                independent: false,
                 config,
             },
         )?)

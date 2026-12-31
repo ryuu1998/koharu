@@ -14,6 +14,10 @@ use crate::PipelineConfig;
 pub struct Request {
     pub target: Target,
     pub stages: BTreeSet<Stage>,
+    /// Whether several pages are translated at once, each without the pages
+    /// before it.
+    #[serde(default)]
+    pub independent: bool,
     /// For this run only; the pipeline's own otherwise.
     #[serde(default)]
     pub config: Option<PipelineConfig>,

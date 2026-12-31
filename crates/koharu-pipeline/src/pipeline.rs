@@ -8,7 +8,7 @@ use std::{
 
 use koharu_scene::{ProjectId, Session};
 use parking_lot::{Mutex, RwLock};
-use tokio::sync::{broadcast, mpsc};
+use tokio::sync::{broadcast, mpsc, oneshot};
 
 use crate::{
     Error, Event, PipelineConfig, Request, Result, RunId,
@@ -72,7 +72,15 @@ impl Pipeline {
             run: id,
             steps: plan.pages() * request.stages.len(),
         });
-        let run = Run::new(id, session, project.id(), config, plan, &request.stages);
+        let run = Run::new(
+            id,
+            session,
+            project.id(),
+            config,
+            plan,
+            &request.stages,
+            request.independent,
+        );
         self.send(Command::Run(run));
         Ok(id)
     }
@@ -99,13 +107,45 @@ impl Pipeline {
     /// nothing more is written; a model call on the GPU finishes, but a
     /// local translation stops at its next token.
     pub fn stop(&self) {
-        self.send(Command::Stop);
+        self.send(Command::Stop(None));
+    }
+
+    /// Stops `run` as `stop` does, and leaves the others.
+    pub fn stop_run(&self, run: RunId) {
+        self.send(Command::Stop(Some(run)));
+    }
+
+    /// Has `run` start nothing more until it's resumed. The answer comes once
+    /// what it already started is written, or its channel closes when the run
+    /// ends or resumes first.
+    pub fn pause(&self, run: RunId) -> oneshot::Receiver<()> {
+        let (sender, receiver) = oneshot::channel();
+        self.send(Command::Pause(run, sender));
+        receiver
+    }
+
+    /// Lets a paused `run` go on.
+    pub fn resume(&self, run: RunId) {
+        self.send(Command::Resume(run));
     }
 
     /// Unloads every model once the GPU's current work ends, as ComfyUI's
     /// Unload Models does.
     pub fn unload(&self) {
         self.send(Command::Unload);
+    }
+
+    /// Unloads every model unless a run still needs one.
+    pub fn unload_idle(&self) {
+        self.send(Command::UnloadIdle);
+    }
+
+    /// `title`, a chapter's file name without its extension, translated with
+    /// `config`'s translator.
+    pub async fn title(&self, title: String, config: PipelineConfig) -> anyhow::Result<String> {
+        let (sender, receiver) = oneshot::channel();
+        self.send(Command::Title(title, Box::new(config), sender));
+        receiver.await?
     }
 
     /// Forgets the translation conversation of a project that closed.
@@ -153,6 +193,7 @@ mod tests {
         let request = Request {
             target: Target::Project,
             stages: BTreeSet::from([Stage::Detect]),
+            independent: false,
             config: None,
         };
         let run = pipeline.run(session, request).expect("the run starts");

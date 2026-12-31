@@ -11,6 +11,7 @@ use koharu_llm::{
             message::{DocumentSourceKind, Image, ImageMediaType, UserContent},
         },
         driver::DynModel,
+        error::ErrorKind,
         operation::Completion,
         structured_output::json_in_text,
     },
@@ -18,7 +19,7 @@ use koharu_llm::{
 use serde::Serialize as _;
 use serde_json::{Map, Value, json};
 
-use super::{Conversation, Exchange};
+use super::{Conversation, Exchange, conversation::LIMIT};
 use crate::stages::Failed;
 
 pub(super) struct Turn<'a> {
@@ -214,6 +215,8 @@ enum Refusal {
     TooLong,
     /// The answer was cut off.
     CutOff,
+    /// The answer took too long, which the next page's may not.
+    Late,
     /// The answer doesn't fit its schema.
     Misfit,
     /// The answer leaves a text blank, which the schema allows. A sentence
@@ -234,6 +237,7 @@ impl From<PromptError> for Missed {
         let why = match &error {
             PromptError::Report(report) if report.refusal => Some(Refusal::Blocked),
             PromptError::Report(report) if report.is_context_overflow() => Some(Refusal::TooLong),
+            PromptError::Report(report) if report.kind == ErrorKind::Timeout => Some(Refusal::Late),
             // rig words an answer that was cut off as a cancelled run.
             PromptError::Cancelled { .. } => Some(Refusal::CutOff),
             PromptError::OutputSchemaMismatch { .. } => Some(Refusal::Misfit),
@@ -241,6 +245,10 @@ impl From<PromptError> for Missed {
         };
         let error = match error {
             PromptError::Cancelled { reason, .. } => anyhow!(reason),
+            _ if matches!(why, Some(Refusal::Late)) => anyhow!(
+                "the provider didn't finish its answer in {} seconds",
+                LIMIT.total.as_secs()
+            ),
             error => error.into(),
         };
         Self { why, error }
@@ -404,10 +412,16 @@ fn answers(answer: &str, keys: &[String]) -> Result<Vec<String>> {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use indoc::indoc;
     use koharu_llm::rig::completion::FinishReason;
     use rig_core::{
-        catalog::ModelSpec, driver::Model, providers::registry::ProviderId, test_utils::MockTurn,
+        catalog::ModelSpec,
+        driver::{Deadline, Model},
+        http_client::{self, HttpClientExt, RequestBody, ResponseBody},
+        providers::{openai::OpenAIConfig, registry::ProviderId},
+        test_utils::MockTurn,
     };
 
     use super::*;
@@ -442,6 +456,36 @@ mod tests {
             .await?;
         assert_eq!(answer, ["Your umbrella?", "I found it."]);
         Ok(())
+    }
+
+    /// A client whose requests are never answered.
+    #[derive(Clone)]
+    struct Quiet;
+
+    impl HttpClientExt for Quiet {
+        fn send(
+            &self,
+            _request: http_client::Request<RequestBody>,
+        ) -> impl Future<
+            Output = Result<http_client::Response<ResponseBody>, http_client::Error>,
+        > + Send
+        + 'static {
+            std::future::pending()
+        }
+    }
+
+    #[tokio::test]
+    async fn a_page_whose_answer_never_ends_fails_alone() {
+        let model = OpenAIConfig::new("key")
+            .connect(Quiet)
+            .completion("gpt-5.5")
+            .layer(Deadline::total(Duration::from_millis(10)));
+        let texts = ["君の傘を".to_owned()];
+        let error = Turn::new("Translate.".to_owned(), "en".to_owned(), &texts, None, None)
+            .take(&mut Conversation::default(), &[], &model)
+            .await
+            .expect_err("no answer");
+        assert!(error.is::<Failed>(), "{error:#}");
     }
 
     #[test]

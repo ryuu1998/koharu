@@ -1,0 +1,164 @@
+@layer components {
+  .batch-grid {
+    display: grid;
+    align-content: start;
+    gap: 22px 18px;
+  }
+
+  .batch-card {
+    display: flex;
+    position: relative;
+    min-width: 0;
+    flex-direction: column;
+    user-select: none;
+  }
+
+  .batch-card:has(input:enabled) {
+    cursor: pointer;
+  }
+
+  .batch-card-cover {
+    display: grid;
+    position: relative;
+    aspect-ratio: 3 / 4;
+    place-items: center;
+    overflow: hidden;
+    border-radius: 12px;
+    background: var(--surface-well);
+    box-shadow: 0 0 0 1px var(--border);
+    transition: box-shadow 120ms;
+    /* Covers out of view aren't drawn; their shape comes from the ratio alone. */
+    content-visibility: auto;
+  }
+
+  .batch-card-cover > img {
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+    object-fit: cover;
+    object-position: top;
+  }
+
+  .batch-card:has(input:enabled):hover .batch-card-cover {
+    box-shadow:
+      0 0 0 2px color-mix(in srgb, var(--primary) 55%, transparent),
+      var(--shadow-floating);
+  }
+
+  .batch-card:is(.is-checked, .is-active) .batch-card-cover {
+    box-shadow: 0 0 0 3px var(--primary);
+  }
+
+  .batch-card:has(input:focus-visible) .batch-card-cover {
+    outline: 2px solid var(--ring);
+    outline-offset: 5px;
+  }
+
+  .batch-card-check {
+    display: grid;
+    position: absolute;
+    top: 8px;
+    inset-inline-end: 8px;
+    width: 28px;
+    height: 28px;
+    place-items: center;
+    border: 2px solid rgb(255 255 255 / 0.9);
+    border-radius: 50%;
+    background: rgb(12 13 16 / 0.45);
+  }
+
+  .batch-card-check svg {
+    width: 16px;
+    height: 16px;
+    visibility: hidden;
+  }
+
+  .is-checked .batch-card-check {
+    border-color: var(--primary);
+    background: var(--primary);
+    color: var(--primary-foreground);
+  }
+
+  .is-checked .batch-card-check svg {
+    visibility: visible;
+  }
+
+  .batch-card-status {
+    display: inline-flex;
+    position: absolute;
+    top: 8px;
+    inset-inline-start: 8px;
+    max-width: calc(100% - 52px);
+    height: 28px;
+    align-items: center;
+    gap: 5px;
+    padding: 0 10px 0 8px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 600;
+  }
+
+  .batch-card-status svg {
+    width: 14px;
+    height: 14px;
+    flex-shrink: 0;
+  }
+
+  .batch-card-status span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .batch-card-status.is-done {
+    background: #14532d;
+    color: #bbf7d0;
+  }
+
+  .batch-card-status.is-failed {
+    background: #7f1d1d;
+    color: #fecaca;
+  }
+
+  .batch-card-status.is-active {
+    background: var(--primary);
+    color: var(--primary-foreground);
+  }
+
+  .batch-card-overlay {
+    position: absolute;
+    inset: auto 0 0;
+    padding: 56px 12px 12px;
+    background: linear-gradient(0deg, rgb(8 8 12 / 0.94), rgb(8 8 12 / 0.7) 50%, transparent);
+    color: #fff;
+  }
+
+  .batch-card-overlay,
+  .batch-card-name {
+    font-size: 14px;
+    font-weight: 550;
+    line-height: 20px;
+    overflow-wrap: anywhere;
+  }
+
+  .batch-card-name {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    margin-top: 10px;
+  }
+
+  .batch-card-meta {
+    margin-top: 5px;
+    color: var(--muted-foreground);
+    font-size: 12.5px;
+    line-height: 18px;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .batch-queue-item:not([data-dragging='true']) {
+    transition: transform 400ms cubic-bezier(0.22, 0.8, 0.22, 1) !important;
+  }
+}
