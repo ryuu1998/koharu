@@ -378,7 +378,6 @@
     "markUnread": "Mark unread",
     "closeSettings": "Close reading settings",
     "reload": "Reload chapter",
-    "showControls": "Show reading controls",
     "filter": {
       "all": "All chapters",
       "reading": "Continue reading",
@@ -405,6 +404,32 @@
       "width": "Fit width",
       "height": "Fit height",
       "original": "Actual size"
+    },
+    "pageOf": "الصفحة {{page}} من {{total}}",
+    "previousChapter": "الفصل السابق",
+    "nextChapter": "الفصل التالي",
+    "endOfChapter": "نهاية الفصل",
+    "lastChapter": "هذا آخر فصل في مجلده.",
+    "backToLibrary": "العودة إلى المكتبة",
+    "keyboard": "لوحة المفاتيح",
+    "mouse": "الفأرة",
+    "keys": {
+      "turn": "قلب الصفحة",
+      "advance": "التمرير ثم قلب الصفحة",
+      "ends": "الصفحة الأولى أو الأخيرة",
+      "zoom": "تكبير أو تصغير أو إعادة الضبط",
+      "layout": "تخطيط الصفحة",
+      "chapter": "الفصل السابق أو التالي",
+      "fullscreen": "ملء الشاشة",
+      "controls": "إظهار الأشرطة أو إخفاؤها",
+      "back": "العودة إلى المكتبة"
+    },
+    "gestures": {
+      "click": "انقر جانب الصفحة لقلبها، أو وسطها لإظهار الأشرطة.",
+      "wheel": "حرّك العجلة للنزول في الصفحة ثم الانتقال إلى التالية.",
+      "zoomWheel": "اضغط Ctrl مع التمرير للتكبير حيث تشير.",
+      "doubleClick": "انقر نقرًا مزدوجًا للتكبير أو التصغير.",
+      "drag": "اسحب للتنقل في الصفحة المكبّرة."
     }
   },
   "menu": {

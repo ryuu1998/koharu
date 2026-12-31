@@ -378,7 +378,6 @@
     "markUnread": "Đánh dấu chưa đọc",
     "closeSettings": "Đóng cài đặt đọc",
     "reload": "Tải lại chương",
-    "showControls": "Hiện các nút điều khiển đọc",
     "filter": {
       "all": "Tất cả các chương",
       "reading": "Đọc tiếp",
@@ -405,6 +404,32 @@
       "width": "Vừa chiều rộng",
       "height": "Vừa chiều cao",
       "original": "Kích thước thật"
+    },
+    "pageOf": "Trang {{page}} / {{total}}",
+    "previousChapter": "Chương trước",
+    "nextChapter": "Chương sau",
+    "endOfChapter": "Hết chương",
+    "lastChapter": "Đây là chương cuối trong thư mục.",
+    "backToLibrary": "Về thư viện",
+    "keyboard": "Bàn phím",
+    "mouse": "Chuột",
+    "keys": {
+      "turn": "Lật trang",
+      "advance": "Cuộn rồi lật trang",
+      "ends": "Trang đầu hoặc trang cuối",
+      "zoom": "Phóng to, thu nhỏ hoặc đặt lại",
+      "layout": "Bố cục trang",
+      "chapter": "Chương trước hoặc sau",
+      "fullscreen": "Toàn màn hình",
+      "controls": "Hiện hoặc ẩn các thanh",
+      "back": "Về thư viện"
+    },
+    "gestures": {
+      "click": "Nhấp vào cạnh trang để lật, hoặc vào giữa để hiện các thanh.",
+      "wheel": "Lăn con lăn để xuống cuối trang rồi sang trang sau.",
+      "zoomWheel": "Giữ Ctrl và lăn để phóng to chỗ bạn trỏ vào.",
+      "doubleClick": "Nhấp đúp để phóng to hoặc thu nhỏ.",
+      "drag": "Kéo để di chuyển trong trang đã phóng to."
     }
   },
   "menu": {

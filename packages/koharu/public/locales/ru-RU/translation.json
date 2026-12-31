@@ -378,7 +378,6 @@
     "markUnread": "Mark unread",
     "closeSettings": "Close reading settings",
     "reload": "Reload chapter",
-    "showControls": "Show reading controls",
     "filter": {
       "all": "All chapters",
       "reading": "Continue reading",
@@ -405,6 +404,32 @@
       "width": "Fit width",
       "height": "Fit height",
       "original": "Actual size"
+    },
+    "pageOf": "Страница {{page}} из {{total}}",
+    "previousChapter": "Предыдущая глава",
+    "nextChapter": "Следующая глава",
+    "endOfChapter": "Конец главы",
+    "lastChapter": "Это последняя глава в папке.",
+    "backToLibrary": "Назад в библиотеку",
+    "keyboard": "Клавиатура",
+    "mouse": "Мышь",
+    "keys": {
+      "turn": "Перелистнуть страницу",
+      "advance": "Прокрутить, затем перелистнуть",
+      "ends": "Первая или последняя страница",
+      "zoom": "Увеличить, уменьшить или сбросить",
+      "layout": "Макет страницы",
+      "chapter": "Предыдущая или следующая глава",
+      "fullscreen": "Полный экран",
+      "controls": "Показать или скрыть панели",
+      "back": "Назад в библиотеку"
+    },
+    "gestures": {
+      "click": "Щёлкните сбоку страницы, чтобы перелистнуть её, или в середине, чтобы показать панели.",
+      "wheel": "Прокручивайте колесо, чтобы двигаться вниз по странице и перейти к следующей.",
+      "zoomWheel": "Удерживайте Ctrl и прокручивайте, чтобы увеличить место под указателем.",
+      "doubleClick": "Дважды щёлкните, чтобы увеличить или уменьшить.",
+      "drag": "Перетаскивайте, чтобы двигаться по увеличенной странице."
     }
   },
   "menu": {

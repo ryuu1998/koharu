@@ -156,6 +156,34 @@ describe('reader controls', () => {
     expect(useReaderStore.getState().page).toBe(0)
   })
 
+  it('goes on from the last page to the next chapter in the same folder', async () => {
+    const next = { ...book, id: 'next', path: 'C:/Reader/chapter 2.cbz', name: 'chapter 2.cbz' }
+    const other = { ...book, id: 'other', path: 'C:/Reader/more/chapter 1b.cbz' }
+    const settings = useReaderStore.getState().settings
+    useReaderStore.setState({
+      library: { folders: ['C:/Reader'], books: [next, other, book], settings, folder_errors: [] },
+    })
+    const open = vi.spyOn(commands, 'openReaderBook').mockResolvedValue(session('next', 3))
+    vi.stubGlobal(
+      'IntersectionObserver',
+      class {
+        observe() {}
+        disconnect() {}
+      },
+    )
+    showReader()
+    fireEvent.keyDown(window, { key: 'End' })
+    // Turned with the wheel, where the page has nothing left to scroll.
+    fireEvent.wheel(document.querySelector('.reader-viewport')!, { deltaY: 100 })
+    expect(await screen.findByRole('region', { name: 'End of chapter' })).toHaveTextContent(
+      'chapter 2',
+    )
+    expect(useReaderStore.getState().book?.progress?.finished).toBe(true)
+    fireEvent.keyDown(window, { key: 'PageDown' })
+    await waitFor(() => expect(open).toHaveBeenCalledWith('next'))
+    vi.unstubAllGlobals()
+  })
+
   it('adds a folder through the visible Library action and shows its chapters', async () => {
     const settings = useReaderStore.getState().settings
     useReaderStore.setState({ library: { folders: [], books: [], settings, folder_errors: [] } })

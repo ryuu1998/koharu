@@ -378,7 +378,6 @@
     "markUnread": "Mark unread",
     "closeSettings": "Close reading settings",
     "reload": "Reload chapter",
-    "showControls": "Show reading controls",
     "filter": {
       "all": "All chapters",
       "reading": "Continue reading",
@@ -405,6 +404,32 @@
       "width": "Fit width",
       "height": "Fit height",
       "original": "Actual size"
+    },
+    "pageOf": "第 {{page}} 页，一共 {{total}} 页",
+    "previousChapter": "上一话",
+    "nextChapter": "下一话",
+    "endOfChapter": "搿话结束",
+    "lastChapter": "搿是文件夹里最后一话。",
+    "backToLibrary": "回到书库",
+    "keyboard": "键盘",
+    "mouse": "鼠标",
+    "keys": {
+      "turn": "翻页",
+      "advance": "先滚动再翻页",
+      "ends": "第一页或者末页",
+      "zoom": "放大、缩小或者重置",
+      "layout": "页面布局",
+      "chapter": "上一话或者下一话",
+      "fullscreen": "全屏",
+      "controls": "显示或者隐藏工具栏",
+      "back": "回到书库"
+    },
+    "gestures": {
+      "click": "点页面两边翻页，点当中显示工具栏。",
+      "wheel": "滚动滚轮朝下看页面，到底就翻到下一页。",
+      "zoomWheel": "揿牢 Ctrl 滚动，放大指针指个地方。",
+      "doubleClick": "双击放大或者缩小。",
+      "drag": "拖动来移动放大个页面。"
     }
   },
   "menu": {

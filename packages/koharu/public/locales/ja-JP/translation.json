@@ -378,7 +378,6 @@
     "markUnread": "Mark unread",
     "closeSettings": "Close reading settings",
     "reload": "Reload chapter",
-    "showControls": "Show reading controls",
     "filter": {
       "all": "All chapters",
       "reading": "Continue reading",
@@ -405,6 +404,32 @@
       "width": "Fit width",
       "height": "Fit height",
       "original": "Actual size"
+    },
+    "pageOf": "{{page}} / {{total}} ページ",
+    "previousChapter": "前の章",
+    "nextChapter": "次の章",
+    "endOfChapter": "章の終わり",
+    "lastChapter": "このフォルダーの最後の章です。",
+    "backToLibrary": "ライブラリに戻る",
+    "keyboard": "キーボード",
+    "mouse": "マウス",
+    "keys": {
+      "turn": "ページをめくる",
+      "advance": "スクロールしてからめくる",
+      "ends": "最初または最後のページ",
+      "zoom": "拡大・縮小・リセット",
+      "layout": "ページレイアウト",
+      "chapter": "前または次の章",
+      "fullscreen": "全画面表示",
+      "controls": "バーの表示を切り替える",
+      "back": "ライブラリに戻る"
+    },
+    "gestures": {
+      "click": "ページの左右をクリックするとめくり、中央をクリックするとバーを表示します。",
+      "wheel": "ホイールでページを下に進み、次のページに移ります。",
+      "zoomWheel": "Ctrl を押しながらホイールを回すと、ポインターの位置を拡大します。",
+      "doubleClick": "ダブルクリックで拡大・縮小します。",
+      "drag": "拡大したページはドラッグで動かせます。"
     }
   },
   "menu": {
