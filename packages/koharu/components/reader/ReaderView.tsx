@@ -54,7 +54,7 @@ export function ReaderView({ session }: { session: ReaderSession }) {
     settings.layout === 'spread' && page > 0 && page + 1 < session.pages.length
       ? [page, page + 1]
       : [page]
-  const { images, errors, recordDimensions } = useReaderImages(session, page, pages.length)
+  const { images, errors } = useReaderImages(session, page, pages.length)
 
   const navigate = useCallback(
     (index: number) => {
@@ -306,7 +306,6 @@ export function ReaderView({ session }: { session: ReaderSession }) {
             alt={t('library.page', { page: index + 1 })}
             onLoad={(event) => {
               const img = event.currentTarget
-              recordDimensions(index, img.naturalWidth, img.naturalHeight)
               const container = viewport.current
               const current = useReaderStore.getState().page
               const anchor = container?.querySelector<HTMLElement>(
