@@ -32,6 +32,7 @@ import {
 import { useKoharuStore } from '@/lib/store'
 import { commands, type BatchSource } from '@koharu/ipc/protocol'
 import { Button } from '@koharu/ui/components/button'
+import { Switch } from '@koharu/ui/components/switch'
 import { cn } from '@koharu/ui/lib/utils'
 
 export function BatchPage() {
@@ -50,6 +51,8 @@ export function BatchPage() {
   const cardLayout = useBatchStore((s) => s.cardLayout)
   const sortBy = useBatchStore((s) => s.sortBy)
   const sortDescending = useBatchStore((s) => s.sortDescending)
+  const translateLast = useBatchStore((s) => s.translateLast)
+  const setTranslateLast = useBatchStore((s) => s.setTranslateLast)
   const statuses = useBatchStore((s) => s.statuses)
   const report = useBatchStore((s) => s.report)
   const setBatchOpen = useKoharuStore((s) => s.setBatchOpen)
@@ -219,6 +222,18 @@ export function BatchPage() {
             {t('batch.output')}
           </Button>
         </div>
+        <label
+          title={t('batch.translateLastHint')}
+          className='flex items-center gap-2 text-[11px] text-foreground/80'
+        >
+          <Switch
+            size='sm'
+            checked={translateLast}
+            disabled={running}
+            onCheckedChange={setTranslateLast}
+          />
+          {t('batch.translateLast')}
+        </label>
         <span className='flex-1' />
         <BatchViewControls busy={!!busy} />
         <Button

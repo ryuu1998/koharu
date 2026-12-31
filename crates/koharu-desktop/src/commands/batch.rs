@@ -43,6 +43,9 @@ pub struct BatchRequest {
     pub id: String,
     pub chapters: Vec<BatchEntry>,
     pub jpeg_quality: u8,
+    /// Whether a chapter is translated only after its other stages, with no
+    /// other model loaded, so a larger local one fits.
+    pub translate_last: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Type)]
@@ -212,6 +215,7 @@ struct Control {
 
 struct BatchRun {
     id: String,
+    translate_last: bool,
     queue: Mutex<Queue>,
     control: Mutex<Control>,
     stopped: Arc<AtomicBool>,
@@ -297,6 +301,7 @@ pub async fn process_batch(
     queue.append(request.chapters)?;
     let run = Arc::new(BatchRun {
         id: request.id,
+        translate_last: request.translate_last,
         queue: Mutex::new(queue),
         control: Mutex::new(Control::default()),
         stopped: Arc::new(AtomicBool::new(false)),
@@ -419,7 +424,7 @@ async fn run_chapter(
         renders: JoinSet::new(),
         failed: BTreeMap::new(),
     };
-    let mut result = attempt.translate(&mut work, config).await;
+    let mut result = attempt.translate(&mut work, &config).await;
     if let Some(id) = batch.control.lock().run.take() {
         app.pipeline.stop_run(id);
     }
@@ -458,7 +463,7 @@ struct Attempt<'a> {
 
 impl Attempt<'_> {
     /// Runs the stages `work` lacks, and renders each page once it's done.
-    async fn translate(&mut self, work: &mut Work, config: PipelineConfig) -> Result<()> {
+    async fn translate(&mut self, work: &mut Work, config: &PipelineConfig) -> Result<()> {
         if !self.batch.ready().await {
             bail!("batch stopped");
         }
@@ -479,20 +484,59 @@ impl Attempt<'_> {
         }
         work.finished
             .retain(|(stage, page)| !(stages.contains(stage) && left.contains(page)));
-        let mut active = HashSet::new();
         for stage in STAGES {
-            self.progress(work, &active, stage);
+            self.progress(work, &HashSet::new(), stage);
         }
+        if !self.batch.translate_last {
+            return self.run(work, &left, stages, config, true).await;
+        }
+        let (last, first): (BTreeSet<_>, BTreeSet<_>) = stages
+            .into_iter()
+            .partition(|&stage| stage == Stage::Translate);
+        if !first.is_empty() {
+            self.run(work, &left, first, config, true).await?;
+        }
+        let ready: Vec<usize> = left
+            .into_iter()
+            .filter(|&page| {
+                STAGES.into_iter().all(|stage| {
+                    stage == Stage::Translate || work.finished.contains(&(stage, page))
+                })
+            })
+            .collect();
+        if ready.is_empty() || last.is_empty() {
+            return Ok(());
+        }
+        // The translator has the device to itself, then leaves it to the next
+        // chapter's detector.
+        self.app.pipeline.unload_idle();
+        let result = self.run(work, &ready, last, config, false).await;
+        let project = work.chapter.session.lock().id();
+        self.app.pipeline.close(project);
+        self.app.pipeline.unload_idle();
+        result
+    }
+
+    /// Runs `stages` on `pages`, and renders each page it finishes.
+    async fn run(
+        &mut self,
+        work: &mut Work,
+        pages: &[usize],
+        stages: BTreeSet<Stage>,
+        config: &PipelineConfig,
+        independent: bool,
+    ) -> Result<()> {
+        let mut active = HashSet::new();
         let id = {
             let mut control = self.batch.control.lock();
             ensure!(!self.batch.stopped.load(Ordering::Acquire), "batch stopped");
             let id = self.app.pipeline.run(
                 work.chapter.session.clone(),
                 Request {
-                    target: Target::Pages(left.iter().map(|&page| work.pages[page]).collect()),
+                    target: Target::Pages(pages.iter().map(|&page| work.pages[page]).collect()),
                     stages,
-                    independent: true,
-                    config: Some(config),
+                    independent,
+                    config: Some(config.clone()),
                 },
             )?;
             if control.paused {

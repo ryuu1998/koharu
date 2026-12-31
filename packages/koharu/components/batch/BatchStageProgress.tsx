@@ -16,6 +16,7 @@ export function BatchStageProgress({ path }: { path: string | undefined }) {
   const rendering = useBatchStore((s) => s.rendering)
   const progress = useBatchStore((s) => s.progress)
   const source = useBatchStore((s) => s.source)
+  const translateLast = useBatchStore((s) => s.translateLast)
   if (!running || !path) return null
   const current = activePath === path
   const total =
@@ -42,7 +43,9 @@ export function BatchStageProgress({ path }: { path: string | undefined }) {
             <div className='mb-1.5 flex items-center justify-between gap-1 text-[10px]'>
               <span
                 className='truncate text-muted-foreground'
-                title={stage === 'translate' ? t('batch.cloudContextHint') : undefined}
+                title={
+                  stage === 'translate' && !translateLast ? t('batch.cloudContextHint') : undefined
+                }
               >
                 {name}
               </span>

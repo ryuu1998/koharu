@@ -148,7 +148,9 @@
     "noReadableArchives": "No readable CBZ archives in this folder.",
     "addCount_one": "Add {{count}} chapter",
     "addCount_other": "Add {{count}} chapters",
-    "cloudContextHint": "Hosted Batch translations can run in parallel; each page is translated independently without previous-page conversation history."
+    "cloudContextHint": "Hosted Batch translations can run in parallel; each page is translated independently without previous-page conversation history.",
+    "translateLast": "Traduzir por último",
+    "translateLastHint": "Conclui primeiro as outras etapas do capítulo e depois carrega só o modelo de tradução, para caber um modelo local maior. Escolha o modelo em Configurações."
   },
   "canvas": {
     "empty": "Selecione uma página para começar.",

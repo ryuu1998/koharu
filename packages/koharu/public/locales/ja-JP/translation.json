@@ -148,7 +148,9 @@
     "noReadableArchives": "No readable CBZ archives in this folder.",
     "addCount_one": "Add {{count}} chapter",
     "addCount_other": "Add {{count}} chapters",
-    "cloudContextHint": "Hosted Batch translations can run in parallel; each page is translated independently without previous-page conversation history."
+    "cloudContextHint": "Hosted Batch translations can run in parallel; each page is translated independently without previous-page conversation history.",
+    "translateLast": "翻訳を最後に実行",
+    "translateLastHint": "章のほかの処理をすべて終えてから翻訳モデルだけを読み込むため、より大きなローカルモデルを使えます。モデルは設定で選択します。"
   },
   "canvas": {
     "empty": "ページを選択して開始します。",

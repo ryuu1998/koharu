@@ -689,6 +689,7 @@ describe('batch chapter browser', () => {
     const pause = vi.spyOn(commands, 'pauseBatch').mockResolvedValue(true)
     const resume = vi.spyOn(commands, 'resumeBatch').mockResolvedValue(null)
     render(<BatchPage />)
+    fireEvent.click(screen.getByRole('switch', { name: 'Translate last' }))
     fireEvent.click(screen.getByRole('button', { name: 'Translate 1 chapter' }))
     await waitFor(() => expect(run).toHaveBeenCalledOnce())
     expect(run.mock.calls[0][0]).toEqual({
@@ -697,6 +698,7 @@ describe('batch chapter browser', () => {
         { path: source.chapters[0].path, output: source.default_output, replacement: null },
       ],
       jpeg_quality: 95,
+      translate_last: true,
     })
     expect(screen.getByRole('checkbox', { name: 'chapter1.cbz' })).toBeDisabled()
     expect(screen.getByRole('progressbar', { name: 'Chapter progress' })).toBeInTheDocument()
