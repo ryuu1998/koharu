@@ -21,7 +21,6 @@ to the code that makes it.
 | Koharu Layout HighRes, an RF-DETR segmenter | text, onomatopoeia, balloons, and panels | libtorch | [RF-DETR], [Koharu Layout] |
 | Hayai OCR v2.7 Supernova, with SigLIP2 | Japanese, Chinese, Korean, and English OCR | libtorch | [Hayai OCR] |
 | LaMa, fine-tuned on manga | inpainting | libtorch | [LaMa], as [IOPaint] runs it |
-| Moebius, fine-tuned on manga | inpainting | libtorch, from an OpenVINO graph | [Moebius], as [Axis Studio] tunes and runs it |
 | YuzuMarker.FontDetection, a ResNet-50 | the broad style, or kernel, of a crop's font | libtorch | [YuzuMarker] |
 | FLUX.3 Image Klein | generation and editing | stable-diffusion.cpp | [FLUX.3 Klein] |
 | Qwen-Image 2.1 Turbo, with Qwen3-VL 8B | generation and editing | stable-diffusion.cpp | [Qwen-Image] |
@@ -32,8 +31,7 @@ Weights come from Hugging Face at a pinned commit, downloaded the first time a
 model loads. Qwen-Image 2.1 Turbo and Uncensored are under the Qwen Research
 License, for research and evaluation only, and Ideogram 4.6 dev is under
 Ideogram's Non-Commercial Model Agreement, which allows commercial use only
-below 1 million US dollars in annual revenue. The Moebius fine-tune's
-repository names no license.
+below 1 million US dollars in annual revenue.
 
 ## 2. One lifecycle
 
@@ -76,8 +74,7 @@ Read in November 2026.
 - Layout: [RF-DETR], [Koharu Layout]
 - OCR: [Hayai OCR]
 - Font detection: [YuzuMarker]
-- Inpainting, generation, and editing: [LaMa], [IOPaint], [Moebius],
-  [Axis Studio], [FLUX.3 Klein],
+- Inpainting, generation, and editing: [LaMa], [IOPaint], [FLUX.3 Klein],
   [Qwen-Image], [Qwen-Image Uncensored], [Ideogram 4.6]
 
 [RF-DETR]: https://github.com/roboflow/rf-detr/tree/4ab7c18729de9d02ffd0495795d0831b5630f01b
@@ -86,8 +83,6 @@ Read in November 2026.
 [YuzuMarker]: https://github.com/JeffersonQin/YuzuMarker.FontDetection/tree/0a94e165fe2b08d2800b723290eabd120b2d3d58
 [LaMa]: https://github.com/advimman/lama/tree/786f5936b27fb3dacd2b1ad799e4de968ea697e7
 [IOPaint]: https://github.com/Sanster/IOPaint/tree/61a759fb3f332bacdce8b2813f4837495c9b86e0
-[Moebius]: https://github.com/hustvl/Moebius/tree/aa1438078b4a04fb2028adf8651cae0cb93c330f
-[Axis Studio]: https://huggingface.co/manga-cleaner-dev/axis-models/tree/55072bb1bcdfd5a8e491f6bd725d21ac15a8946b
 [FLUX.3 Klein]: https://github.com/black-forest-labs/flux-3-image-klein/tree/62e90b9278b73ecc52927770c6965dc6b1966498
 [Qwen-Image]: https://huggingface.co/Qwen/Qwen-Image-2.1-Turbo/tree/fc13ba1986fcb905854dc8de2f52eee395f49b5b
 [Qwen-Image Uncensored]: https://huggingface.co/chatrlabs/Qwen-Image-2.1-Uncensored-Omni-Quantized/tree/79d823a994650dd1d9ba3222f2950a4cc088570a

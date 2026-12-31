@@ -6013,7 +6013,6 @@ dependencies = [
  "kurbo",
  "memmap2",
  "rayon",
- "roxmltree",
  "safetensors",
  "serde",
  "serde_json",

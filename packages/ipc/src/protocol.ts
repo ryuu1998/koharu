@@ -649,7 +649,6 @@ export type ImportSource =
 /**  The inpainters, by id in the section and by name. */
 export type Inpainter =
   | 'lama'
-  | 'moebius'
   | 'flux3-klein'
   | 'qwen-image'
   | 'qwen-image-uncensored'
