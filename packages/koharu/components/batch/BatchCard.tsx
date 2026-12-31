@@ -1,6 +1,7 @@
 'use client'
 
 import { Check, FileArchive, LoaderCircle, TriangleAlert } from 'lucide-react'
+import { memo } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { useBatchStore } from '@/lib/batch'
@@ -8,7 +9,7 @@ import type { BatchChapter } from '@koharu/ipc/protocol'
 import { cn } from '@koharu/ui/lib/utils'
 
 /** A chapter to pick for translation. The whole card is its checkbox. */
-export function BatchCard({
+export const BatchCard = memo(function BatchCard({
   chapter,
   busy,
   onSelect,
@@ -16,7 +17,7 @@ export function BatchCard({
   chapter: BatchChapter
   busy: boolean
   /** `range` when Shift was held, to take every chapter since the last one picked. */
-  onSelect: (checked: boolean, range: boolean) => void
+  onSelect: (path: string, checked: boolean, range: boolean) => void
 }) {
   const { t } = useTranslation()
   const { path } = chapter
@@ -63,12 +64,12 @@ export function BatchCard({
         aria-label={chapter.name}
         className='sr-only'
         onChange={(event) =>
-          onSelect(event.currentTarget.checked, (event.nativeEvent as MouseEvent).shiftKey)
+          onSelect(path, event.currentTarget.checked, (event.nativeEvent as MouseEvent).shiftKey)
         }
       />
       <span className='batch-card-cover'>
         {chapter.thumbnail ? (
-          <img src={chapter.thumbnail} alt='' loading='lazy' draggable={false} />
+          <img src={chapter.thumbnail} alt='' loading='lazy' decoding='async' draggable={false} />
         ) : (
           <FileArchive className='size-8 text-muted-foreground/40' strokeWidth={1.25} />
         )}
@@ -99,4 +100,4 @@ export function BatchCard({
       <span className='batch-card-meta'>{t('batch.pages', { count: chapter.pages })}</span>
     </label>
   )
-}
+})

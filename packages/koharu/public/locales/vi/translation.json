@@ -150,7 +150,9 @@
     "addCount_other": "Thêm {{count}} chương",
     "cloudContextHint": "Khi dùng mô hình trực tuyến, dịch hàng loạt có thể chạy song song; mỗi trang được dịch riêng, không kèm lịch sử của các trang trước.",
     "translateLast": "Dịch sau cùng",
-    "translateLastHint": "Hoàn tất mọi bước khác của chương trước, rồi chỉ tải mô hình dịch, nhờ đó dùng được mô hình cục bộ lớn hơn. Chọn mô hình trong Cài đặt."
+    "translateLastHint": "Hoàn tất mọi bước khác của chương trước, rồi chỉ tải mô hình dịch, nhờ đó dùng được mô hình cục bộ lớn hơn. Chọn mô hình trong Cài đặt.",
+    "translateNames": "Dịch tên",
+    "translateNamesHint": "Đặt tên tệp của mỗi chương đã dịch bằng ngôn ngữ đích. Tên tác giả, nhóm và sự kiện được viết theo cách đọc bằng chữ Latinh."
   },
   "canvas": {
     "empty": "Chọn một trang để bắt đầu.",

@@ -1,4 +1,5 @@
 use std::{
+    collections::HashMap,
     fs::{self, File},
     io::{Cursor, Read},
     path::{Path, PathBuf},
@@ -95,11 +96,26 @@ pub(super) fn discover(input: &Path) -> Result<Vec<PathBuf>> {
     Ok(chapters)
 }
 
+/// The chapters `output` holds a translation of, whose archive carries its
+/// chapter's file name as its comment, or else has that name itself.
 fn exported_chapters(chapters: &[PathBuf], output: &Path) -> Vec<BatchExport> {
+    let named: HashMap<Vec<u8>, PathBuf> = discover(output)
+        .unwrap_or_default()
+        .into_par_iter()
+        .filter_map(|path| {
+            let archive = zip::ZipArchive::new(File::open(&path).ok()?).ok()?;
+            let source = archive.comment().to_vec();
+            (!source.is_empty()).then_some((source, path))
+        })
+        .collect();
     chapters
         .par_iter()
         .filter_map(|source| {
-            let target = output.join(source.file_name()?);
+            let name = source.file_name()?;
+            let target = match named.get(name.to_string_lossy().as_bytes()) {
+                Some(target) => target.clone(),
+                None => output.join(name),
+            };
             let target_path = fs::canonicalize(&target).ok()?;
             if fs::canonicalize(source).is_ok_and(|path| path == target_path) {
                 return None;
@@ -267,6 +283,17 @@ mod tests {
                 output: output.join("chapter.cbz")
             }]
         );
+        // One renamed is known by its comment.
+        let renamed = output.join("A Chapter.cbz");
+        fs::remove_file(output.join("chapter.cbz")).unwrap();
+        let mut archive = zip::ZipWriter::new(fs::File::create(&renamed).unwrap());
+        archive.set_comment("chapter.cbz").unwrap();
+        archive
+            .start_file("page.jpg", zip::write::SimpleFileOptions::default())
+            .unwrap();
+        archive.finish().unwrap();
+        assert_eq!(exported_chapters(&paths, &output)[0].output, renamed);
+        fs::remove_file(renamed).unwrap();
         fs::write(output.join("chapter.cbz"), b"broken").unwrap();
         assert!(exported_chapters(&paths, &output).is_empty());
     }

@@ -690,6 +690,7 @@ describe('batch chapter browser', () => {
     const resume = vi.spyOn(commands, 'resumeBatch').mockResolvedValue(null)
     render(<BatchPage />)
     fireEvent.click(screen.getByRole('switch', { name: 'Translate last' }))
+    fireEvent.click(screen.getByRole('switch', { name: 'Translate names' }))
     fireEvent.click(screen.getByRole('button', { name: 'Translate 1 chapter' }))
     await waitFor(() => expect(run).toHaveBeenCalledOnce())
     expect(run.mock.calls[0][0]).toEqual({
@@ -699,6 +700,7 @@ describe('batch chapter browser', () => {
       ],
       jpeg_quality: 95,
       translate_last: true,
+      translate_names: true,
     })
     expect(screen.getByRole('checkbox', { name: 'chapter1.cbz' })).toBeDisabled()
     expect(screen.getByRole('progressbar', { name: 'Chapter progress' })).toBeInTheDocument()
@@ -725,7 +727,9 @@ describe('batch chapter browser', () => {
     expect(screen.getByRole('progressbar', { name: 'Chapter progress' })).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Pause' }))
     await waitFor(() => expect(pause).toHaveBeenCalledOnce())
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Resume' })).toBeEnabled())
+    // Before the pages under way finish, which the pause waits for.
+    expect(screen.getByRole('button', { name: 'Resume' })).toBeEnabled()
+    await waitFor(() => expect(useBatchStore.getState().pauseState).toBe('paused'))
     expect(useBatchStore.getState().stages.detect).toBe(8)
     expect(screen.getByRole('progressbar', { name: 'Detection' })).toHaveAttribute(
       'aria-valuenow',

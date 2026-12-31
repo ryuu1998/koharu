@@ -275,6 +275,11 @@
   box-shadow: 0 0 0 1px var(--border);
   transition: box-shadow 120ms;
 }
+/* Covers out of view aren't drawn; their shape comes from the ratio alone. One that hasn't
+   loaded watches for its own place in view, so it stays. */
+.reader-book-cover:has(> img) {
+  content-visibility: auto;
+}
 .reader-book:enabled:hover .reader-book-cover {
   box-shadow:
     0 0 0 2px var(--primary),

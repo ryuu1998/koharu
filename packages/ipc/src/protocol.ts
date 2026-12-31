@@ -168,6 +168,11 @@ export type BatchRequest = {
    *  other model loaded, so a larger local one fits.
    */
   translate_last: boolean
+  /**
+   *  Whether a chapter's archive is named in the language it's translated
+   *  into.
+   */
+  translate_names: boolean
 }
 
 export type BatchSource = {

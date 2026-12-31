@@ -150,7 +150,9 @@
     "addCount_other": "Add {{count}} chapters",
     "cloudContextHint": "Hosted Batch translations can run in parallel; each page is translated independently without previous-page conversation history.",
     "translateLast": "最後翻譯",
-    "translateLastHint": "先完成章節的其他所有步驟，再單獨載入翻譯模型，因此可使用更大的本機模型。請在設定中選擇模型。"
+    "translateLastHint": "先完成章節的其他所有步驟，再單獨載入翻譯模型，因此可使用更大的本機模型。請在設定中選擇模型。",
+    "translateNames": "翻譯名稱",
+    "translateNamesHint": "將譯好章節的檔名也譯成目標語言。作者、社團和活動名稱依讀音以拉丁字母書寫。"
   },
   "canvas": {
     "empty": "請選擇頁面以開始。",

@@ -150,7 +150,9 @@
     "addCount_other": "Add {{count}} chapters",
     "cloudContextHint": "Hosted Batch translations can run in parallel; each page is translated independently without previous-page conversation history.",
     "translateLast": "Translate last",
-    "translateLastHint": "Finishes every other step of a chapter first, then loads the translation model on its own, so a larger local model fits. Choose the model in Settings."
+    "translateLastHint": "Finishes every other step of a chapter first, then loads the translation model on its own, so a larger local model fits. Choose the model in Settings.",
+    "translateNames": "Translate names",
+    "translateNamesHint": "Names each translated chapter's file in the language it's translated into. Artist, circle and event names stay as they're read, in Latin letters."
   },
   "canvas": {
     "empty": "Select a page to begin.",

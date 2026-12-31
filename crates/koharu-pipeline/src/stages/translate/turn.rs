@@ -11,6 +11,7 @@ use koharu_llm::{
             message::{DocumentSourceKind, Image, ImageMediaType, UserContent},
         },
         driver::DynModel,
+        error::ErrorKind,
         operation::Completion,
         structured_output::json_in_text,
     },
@@ -18,7 +19,7 @@ use koharu_llm::{
 use serde::Serialize as _;
 use serde_json::{Map, Value, json};
 
-use super::{Conversation, Exchange};
+use super::{Conversation, Exchange, conversation::SILENCE};
 use crate::stages::Failed;
 
 pub(super) struct Turn<'a> {
@@ -109,7 +110,9 @@ impl<'a> Turn<'a> {
             if let Some(temperature) = temperature {
                 request = request.temperature(temperature);
             }
-            let response = request.await?;
+            // Streamed, so `SILENCE` counts from the last of the answer to come;
+            // rig doesn't time one that comes whole.
+            let response = request.stream_text(|_| ()).await?;
             // rig holds the answer to the schema, so what's left to refuse is
             // a blank text.
             let translations = answers(&response.output(), &self.keys).map_err(|error| Missed {
@@ -214,6 +217,8 @@ enum Refusal {
     TooLong,
     /// The answer was cut off.
     CutOff,
+    /// The provider went quiet, which the next page's request may not.
+    Silent,
     /// The answer doesn't fit its schema.
     Misfit,
     /// The answer leaves a text blank, which the schema allows. A sentence
@@ -234,6 +239,9 @@ impl From<PromptError> for Missed {
         let why = match &error {
             PromptError::Report(report) if report.refusal => Some(Refusal::Blocked),
             PromptError::Report(report) if report.is_context_overflow() => Some(Refusal::TooLong),
+            PromptError::Report(report) if report.kind == ErrorKind::Timeout => {
+                Some(Refusal::Silent)
+            }
             // rig words an answer that was cut off as a cancelled run.
             PromptError::Cancelled { .. } => Some(Refusal::CutOff),
             PromptError::OutputSchemaMismatch { .. } => Some(Refusal::Misfit),
@@ -241,6 +249,10 @@ impl From<PromptError> for Missed {
         };
         let error = match error {
             PromptError::Cancelled { reason, .. } => anyhow!(reason),
+            _ if matches!(why, Some(Refusal::Silent)) => anyhow!(
+                "the provider sent nothing for {} seconds",
+                SILENCE.idle.as_secs()
+            ),
             error => error.into(),
         };
         Self { why, error }
@@ -404,19 +416,37 @@ fn answers(answer: &str, keys: &[String]) -> Result<Vec<String>> {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use indoc::indoc;
     use koharu_llm::rig::completion::FinishReason;
     use rig_core::{
-        catalog::ModelSpec, driver::Model, providers::registry::ProviderId, test_utils::MockTurn,
+        catalog::ModelSpec,
+        driver::{Model, StallPolicy},
+        http_client::{self, HttpClientExt, RequestBody, ResponseBody},
+        operation::Finish,
+        providers::{openai::OpenAIConfig, registry::ProviderId},
+        test_utils::MockStreamEvent,
     };
 
     use super::*;
 
+    fn reply(text: &str, reason: FinishReason) -> [MockStreamEvent; 2] {
+        let finish = Finish {
+            reason: Some(reason),
+            ..Finish::default()
+        };
+        [
+            MockStreamEvent::text(text),
+            MockStreamEvent::FinalResponse(finish),
+        ]
+    }
+
     #[tokio::test]
     async fn a_local_answer_cut_off_is_asked_for_again_sampled() -> Result<()> {
-        let mock = Model::from_turns([
-            MockTurn::text(r#"{"01": "Aaaaaa"#).with_finish_reason(FinishReason::Length),
-            MockTurn::text(r#"{"01": "Argh!"}"#),
+        let mock = Model::from_stream_turns([
+            reply(r#"{"01": "Aaaaaa"#, FinishReason::Length),
+            reply(r#"{"01": "Argh!"}"#, FinishReason::Stop),
         ])
         .priced_as(ModelSpec::new(ProviderId::declare(KOHARU)?, "mock"));
         let texts = ["ぎゃああ".to_owned()];
@@ -432,9 +462,15 @@ mod tests {
 
     #[tokio::test]
     async fn an_answer_with_a_blank_text_is_asked_for_again() -> Result<()> {
-        let mock = Model::from_turns([
-            MockTurn::text(r#"{"01": "I found your umbrella.", "02": ""}"#),
-            MockTurn::text(r#"{"01": "Your umbrella?", "02": "I found it."}"#),
+        let mock = Model::from_stream_turns([
+            reply(
+                r#"{"01": "I found your umbrella.", "02": ""}"#,
+                FinishReason::Stop,
+            ),
+            reply(
+                r#"{"01": "Your umbrella?", "02": "I found it."}"#,
+                FinishReason::Stop,
+            ),
         ]);
         let texts = ["君の傘を".to_owned(), "見つけたんだ".to_owned()];
         let answer = Turn::new("Translate.".to_owned(), "en".to_owned(), &texts, None, None)
@@ -442,6 +478,36 @@ mod tests {
             .await?;
         assert_eq!(answer, ["Your umbrella?", "I found it."]);
         Ok(())
+    }
+
+    /// A client whose requests are never answered.
+    #[derive(Clone)]
+    struct Quiet;
+
+    impl HttpClientExt for Quiet {
+        fn send(
+            &self,
+            _request: http_client::Request<RequestBody>,
+        ) -> impl Future<
+            Output = Result<http_client::Response<ResponseBody>, http_client::Error>,
+        > + Send
+        + 'static {
+            std::future::pending()
+        }
+    }
+
+    #[tokio::test]
+    async fn a_page_whose_provider_goes_quiet_fails_alone() {
+        let model = OpenAIConfig::new("key")
+            .connect(Quiet)
+            .completion("gpt-5.5")
+            .layer(StallPolicy::new(Duration::from_millis(10)));
+        let texts = ["君の傘を".to_owned()];
+        let error = Turn::new("Translate.".to_owned(), "en".to_owned(), &texts, None, None)
+            .take(&mut Conversation::default(), &[], &model)
+            .await
+            .expect_err("no answer");
+        assert!(error.is::<Failed>(), "{error:#}");
     }
 
     #[test]

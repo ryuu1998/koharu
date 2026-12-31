@@ -20,6 +20,8 @@ pub(super) struct Chapter {
     pub session: Arc<Mutex<Session>>,
     names: Vec<Option<String>>,
     comic_info: Option<Vec<u8>>,
+    /// The file name of the archive it was read from.
+    source: String,
     _directory: TempDir,
 }
 
@@ -56,6 +58,11 @@ impl Chapter {
             session: Arc::new(Mutex::new(session)),
             names,
             comic_info,
+            source: path
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned(),
             _directory: directory,
         })
     }
@@ -146,6 +153,8 @@ impl Chapter {
             )?;
             zip.write_all(comic_info)?;
         }
+        // Batch knows the chapter by it, whatever the archive is named.
+        zip.set_comment(self.source.as_str())?;
         let temporary = zip.finish()?;
         temporary.as_file().sync_all()?;
         publish(temporary, destination, overwrite)

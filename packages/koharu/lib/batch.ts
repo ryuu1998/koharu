@@ -61,6 +61,7 @@ interface BatchStore {
   sortBy: BatchSort
   sortDescending: boolean
   translateLast: boolean
+  translateNames: boolean
   exported: Record<string, string>
   running: boolean
   stopping: boolean
@@ -82,6 +83,7 @@ interface BatchStore {
   toggleCardLayout: () => void
   setSort: (sortBy: BatchSort) => void
   setTranslateLast: (translateLast: boolean) => void
+  setTranslateNames: (translateNames: boolean) => void
 }
 
 export const useBatchStore = create<BatchStore>()(
@@ -98,6 +100,7 @@ export const useBatchStore = create<BatchStore>()(
       sortBy: 'added',
       sortDescending: true,
       translateLast: false,
+      translateNames: false,
       exported: {},
       running: false,
       stopping: false,
@@ -206,15 +209,24 @@ export const useBatchStore = create<BatchStore>()(
           sortDescending: state.sortBy === sortBy ? !state.sortDescending : true,
         })),
       setTranslateLast: (translateLast) => set({ translateLast }),
+      setTranslateNames: (translateNames) => set({ translateNames }),
     }),
     {
       name: 'koharu-batch-view',
-      partialize: ({ cardSize, cardLayout, sortBy, sortDescending, translateLast }) => ({
+      partialize: ({
         cardSize,
         cardLayout,
         sortBy,
         sortDescending,
         translateLast,
+        translateNames,
+      }) => ({
+        cardSize,
+        cardLayout,
+        sortBy,
+        sortDescending,
+        translateLast,
+        translateNames,
       }),
     },
   ),
@@ -323,6 +335,7 @@ export async function startBatch(): Promise<void> {
         })),
         jpeg_quality: 95,
         translate_last: state.translateLast,
+        translate_names: state.translateNames,
       },
       events,
     )
@@ -370,6 +383,8 @@ export async function pauseBatch(): Promise<void> {
   try {
     const paused = await commands.pauseBatch(runId)
     const current = useBatchStore.getState()
+    // Resumed while the pages under way were still finishing.
+    if (current.pauseState !== 'pausing') return
     if (current.runId === runId && current.running && !current.stopping)
       useBatchStore.setState({ pauseState: paused ? 'paused' : 'playing' })
   } catch (error) {
@@ -380,7 +395,7 @@ export async function pauseBatch(): Promise<void> {
 
 export async function resumeBatch(): Promise<void> {
   const { runId, running, pauseState } = useBatchStore.getState()
-  if (!runId || !running || pauseState !== 'paused') return
+  if (!runId || !running || pauseState === 'playing') return
   await commands.resumeBatch(runId)
   if (useBatchStore.getState().runId === runId) useBatchStore.setState({ pauseState: 'playing' })
 }

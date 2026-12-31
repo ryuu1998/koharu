@@ -141,6 +141,38 @@ impl Queue {
         }
     }
 
+    /// Renames the archive at `output` to `title`, numbered if another file
+    /// or a chapter still to come has that name, and gives its path; one that
+    /// can't be renamed keeps its name.
+    pub(super) fn rename(&self, output: &Path, title: &str) -> PathBuf {
+        let mut stem = sanitize_filename::sanitize(title);
+        // Leaves room in a name's 255 for a number and the extension.
+        stem.truncate(stem.floor_char_boundary(240));
+        let stem = stem.trim();
+        if stem.is_empty() {
+            return output.to_owned();
+        }
+        let names = std::iter::once(format!("{stem}.cbz"))
+            .chain((2..).map(|number| format!("{stem} ({number}).cbz")));
+        for name in names {
+            let target = output.with_file_name(name);
+            if path_key(&target) == path_key(output) {
+                break;
+            }
+            if target.exists()
+                || absolute_target(&target).is_ok_and(|it| self.outputs.contains(&path_key(&it)))
+            {
+                continue;
+            }
+            match std::fs::rename(output, &target) {
+                Ok(()) => return target,
+                Err(error) => tracing::warn!("a chapter's archive wasn't renamed: {error}"),
+            }
+            break;
+        }
+        output.to_owned()
+    }
+
     pub(super) fn retry(&mut self, path: &Path) -> Result<()> {
         ensure!(
             self.accepting,
@@ -261,6 +293,33 @@ mod tests {
         assert_eq!(retry.output, work.output);
         assert!(retry.overwrite);
         assert_eq!(std::fs::read(original).unwrap(), b"other chapter");
+    }
+
+    #[test]
+    fn a_translated_name_takes_no_other_chapters_place() {
+        let dir = tempfile::tempdir().unwrap();
+        let output = dir.path().join("Translated");
+        std::fs::create_dir(&output).unwrap();
+        let sources = ["章.cbz", "Chapter.cbz"].map(|name| dir.path().join(name));
+        let mut queue = Queue::default();
+        for path in &sources {
+            std::fs::write(path, b"source").unwrap();
+            queue
+                .append(vec![BatchEntry {
+                    path: path.clone(),
+                    output: output.clone(),
+                    replacement: None,
+                }])
+                .unwrap();
+        }
+        let work = queue.claim().unwrap();
+        std::fs::write(&work.output, b"translated").unwrap();
+        // The second chapter's own archive is still to come.
+        let renamed = queue.rename(&work.output, "Chapter?");
+        assert_eq!(renamed.file_name().unwrap(), "Chapter (2).cbz");
+        assert_eq!(std::fs::read(&renamed).unwrap(), b"translated");
+        assert!(!work.output.exists());
+        assert_eq!(queue.rename(&renamed, "???"), renamed);
     }
 
     #[test]

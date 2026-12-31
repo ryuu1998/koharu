@@ -23,6 +23,39 @@ const ROW = 64
 const ACTIVE_EXTRA = 100
 const IDLE_EXTRA = 52
 
+/** Apart from the queue, which has too many rows to draw again for each page. */
+function ChapterProgress() {
+  const { t } = useTranslation()
+  const progress = useBatchStore((s) => s.progress)
+  const rendering = useBatchStore((s) => s.rendering)
+  const percent = progress?.total_steps
+    ? Math.max(
+        0,
+        Math.min(
+          99,
+          Math.floor(
+            ((progress.completed_steps + (rendering?.completed_pages ?? 0)) /
+              (progress.total_steps + progress.total_pages)) *
+              100,
+          ),
+        ),
+      )
+    : 0
+  return (
+    <div className='absolute inset-x-0 top-[116px]'>
+      <Progress
+        value={percent}
+        aria-label={t('batch.chapterProgress')}
+        className='[&_[data-slot=progress-track]]:h-2'
+      />
+      <div className='mt-1.5 flex items-center justify-between gap-2 text-xs text-muted-foreground'>
+        <span>{t('batch.chapterProgress')}</span>
+        <span className='tabular-nums'>{percent}%</span>
+      </div>
+    </div>
+  )
+}
+
 export function BatchQueue() {
   const { t } = useTranslation()
   const source = useBatchStore((s) => s.source)
@@ -35,8 +68,6 @@ export function BatchQueue() {
   const stopping = useBatchStore((s) => s.stopping)
   const pauseState = useBatchStore((s) => s.pauseState)
   const activePath = useBatchStore((s) => s.activePath)
-  const progress = useBatchStore((s) => s.progress)
-  const rendering = useBatchStore((s) => s.rendering)
   const [collapsed, setCollapsed] = useState(false)
   const [following, setFollowing] = useState(true)
   const [dragged, setDragged] = useState<string | null>(null)
@@ -68,19 +99,6 @@ export function BatchQueue() {
   const processed = paths.filter((path) =>
     ['translated', 'skipped', 'failed', 'stopped'].includes(statuses[path]),
   ).length
-  const percent = progress?.total_steps
-    ? Math.max(
-        0,
-        Math.min(
-          99,
-          Math.floor(
-            ((progress.completed_steps + (rendering?.completed_pages ?? 0)) /
-              (progress.total_steps + progress.total_pages)) *
-              100,
-          ),
-        ),
-      )
-    : 0
 
   useEffect(() => {
     setFollowing(true)
@@ -294,9 +312,7 @@ export function BatchQueue() {
                 )}
                 <div className='flex items-start gap-3'>
                   <span
-                    className={cn(
-                      'batch-queue-cover relative grid shrink-0 place-items-center overflow-hidden rounded-md bg-[var(--surface-well)]',
-                    )}
+                    className='relative grid shrink-0 place-items-center overflow-hidden rounded-md bg-[var(--surface-well)]'
                     style={{ width: focused ? 78 : 36, height: focused ? 104 : 48 }}
                   >
                     {chapter.thumbnail ? (
@@ -391,19 +407,7 @@ export function BatchQueue() {
                     />
                   )}
                 </div>
-                {active && (
-                  <div className='absolute inset-x-0 top-[116px]'>
-                    <Progress
-                      value={percent}
-                      aria-label={t('batch.chapterProgress')}
-                      className='[&_[data-slot=progress-track]]:h-2'
-                    />
-                    <div className='mt-1.5 flex items-center justify-between gap-2 text-xs text-muted-foreground'>
-                      <span>{t('batch.chapterProgress')}</span>
-                      <span className='tabular-nums'>{percent}%</span>
-                    </div>
-                  </div>
-                )}
+                {active && <ChapterProgress />}
               </li>
             )
           })}
