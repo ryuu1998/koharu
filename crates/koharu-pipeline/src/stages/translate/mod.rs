@@ -23,15 +23,18 @@ use icu_experimental::displaynames::{
 use icu_locale::LocaleExpander;
 use icu_locale_core::{LanguageIdentifier, Locale, langid, subtags::language};
 use indoc::formatdoc;
-use koharu_llm::rig::{completion::Reasoning, driver::DynModel};
+use koharu_llm::rig::completion::Reasoning;
 use koharu_scene::{Block, LayerId, Op, PageId, Project};
 use serde::{Deserialize, Deserializer, Serialize, de::Error as _};
 use serde_json::{Value, json};
 use tokio::sync::{OwnedMutexGuard, oneshot};
 use tracing::{Instrument as _, info_span};
 
-pub(crate) use self::conversation::{Conversation, Conversations};
 use self::{conversation::Exchange, turn::Turn};
+pub(crate) use self::{
+    conversation::{Conversation, Conversations},
+    model::{PAGES, apart},
+};
 use super::{Member, Stopped, Task, action, key, writable};
 use crate::{
     PipelineConfig, Stage,
@@ -79,6 +82,10 @@ impl Default for TranslatorConfig {
         }
     }
 }
+
+/// How many of the pages translated before it a page of an independent run
+/// shows one of Koharu's models.
+const EXAMPLES: usize = 2;
 
 /// The system prompt: Index-Translate's structured-data template in English,
 /// as bilibili/Index-Translate's `docs/prompts.md` gives it
@@ -129,11 +136,10 @@ pub(crate) async fn title(gpu: &Gpu, config: &PipelineConfig, title: String) -> 
     let mut conversation = Conversation::default();
     let model = match key(Stage::Translate, config) {
         Some(key) => {
-            let (reference, images) = (translator.model.clone(), translator.vision);
-            let (sender, receiver) = oneshot::channel();
+            let (config, (sender, receiver)) = (translator.clone(), oneshot::channel());
+            // Batch, which asks, has it loaded for its pages.
             gpu.run(gpu::Turn::Upkeep, move |models| {
-                let model = models.get(&key, |_| model::load(&reference, images));
-                let _ = sender.send(model.map(DynModel::clone));
+                let _ = sender.send(model::local(models, &key, &config, true));
             });
             receiver.await??
         }
@@ -187,17 +193,23 @@ pub(crate) async fn translate(
     };
     let conversation = &mut *conversation;
     if conversation.alone {
-        page.history.clear();
+        // A small model needs a page to go by: without one, PLaMo 3 Translate
+        // 2B gave one of 12 pages back untranslated, however it was asked.
+        let kept = match key(Stage::Translate, config) {
+            Some(_) => EXAMPLES,
+            None => 0,
+        };
+        let left = page.history.len().saturating_sub(kept);
+        page.history.drain(..left);
     }
     let model = match key(Stage::Translate, config) {
         // A local model loads on the GPU thread, which only hands it over:
         // its engine runs on a thread of its own, so the turn waits off the
         // GPU thread, and the other stages go on.
         Some(key) => {
-            let (reference, images) = (translator.model.clone(), translator.vision);
+            let (config, alone) = (translator.clone(), conversation.alone);
             task.inference(&[member], move |models| {
-                let model = models.get(&key, |_| model::load(&reference, images))?;
-                Ok(DynModel::clone(model))
+                model::local(models, &key, &config, alone)
             })
             .await?
         }
