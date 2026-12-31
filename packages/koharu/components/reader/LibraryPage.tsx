@@ -12,6 +12,7 @@ import {
   Search,
   SlidersHorizontal,
   TriangleAlert,
+  X,
 } from 'lucide-react'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -22,6 +23,7 @@ import {
   loadReaderLibrary,
   openReaderBook,
   refreshReaderLibrary,
+  removeReaderFolder,
   sortReaderBooks,
   type ReaderSort,
   useReaderStore,
@@ -161,22 +163,37 @@ export function LibraryPage() {
                 </button>
               ))}
               {!!library?.folders.length && <h2>{t('library.folders')}</h2>}
-              {library?.folders.map((path) => (
-                <button
-                  key={path}
-                  type='button'
-                  title={path}
-                  aria-pressed={folder === path}
-                  onClick={() => {
-                    setFolder(path)
-                    setFilter('all')
-                    setFoldersOpen(false)
-                  }}
-                >
-                  <FolderOpen aria-hidden='true' />
-                  <span>{path.split(/[\\/]/).filter(Boolean).at(-1)}</span>
-                </button>
-              ))}
+              {library?.folders.map((path) => {
+                const name = path.split(/[\\/]/).filter(Boolean).at(-1)
+                return (
+                  <div key={path} className='reader-library-folder' title={path}>
+                    <button
+                      type='button'
+                      aria-pressed={folder === path}
+                      onClick={() => {
+                        setFolder(path)
+                        setFilter('all')
+                        setFoldersOpen(false)
+                      }}
+                    >
+                      <FolderOpen aria-hidden='true' />
+                      <span>{name}</span>
+                    </button>
+                    <button
+                      type='button'
+                      title={t('library.removeFolder')}
+                      aria-label={`${t('library.removeFolder')}: ${name}`}
+                      disabled={busy}
+                      onClick={() => {
+                        if (folder === path) setFolder('')
+                        void removeReaderFolder(path)
+                      }}
+                    >
+                      <X aria-hidden='true' />
+                    </button>
+                  </div>
+                )
+              })}
             </aside>
             <div
               ref={libraryViewport}

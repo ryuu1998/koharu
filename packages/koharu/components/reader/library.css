@@ -75,6 +75,19 @@
   height: 15px;
   flex-shrink: 0;
 }
+.reader-library-folder {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.reader-library-folder button:first-child {
+  flex: 1;
+}
+.reader-library-folder button:last-child {
+  flex-shrink: 0;
+  padding: 8px;
+  color: var(--muted-foreground);
+}
 .reader-library-sidebar button:hover {
   background: var(--muted);
 }

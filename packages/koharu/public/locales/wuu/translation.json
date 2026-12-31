@@ -342,6 +342,7 @@
     "search": "Search chapters",
     "refresh": "Refresh library",
     "addFolder": "Add folder",
+    "removeFolder": "从书库里移除",
     "sortBy": "Sort by",
     "ascending": "Ascending",
     "descending": "Descending",

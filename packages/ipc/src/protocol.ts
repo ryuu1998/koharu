@@ -1751,6 +1751,10 @@ export const commands = {
     runner('browse_reader_folder', (options) =>
       invoke<ReaderLibrary | null>('browse_reader_folder', {}, options),
     ),
+  removeReaderFolder: (folder: string) =>
+    runner('remove_reader_folder', (options) =>
+      invoke<ReaderLibrary>('remove_reader_folder', { folder }, options),
+    ),
   refreshReaderLibrary: () =>
     runner('refresh_reader_library', (options) =>
       invoke<ReaderLibrary>('refresh_reader_library', {}, options),

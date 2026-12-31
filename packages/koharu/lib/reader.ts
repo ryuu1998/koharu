@@ -120,6 +120,8 @@ export async function loadReaderLibrary() {
   if (await receiveLibrary(commands.getReaderLibrary)) await refreshReaderLibrary()
 }
 export const addReaderFolder = () => receiveLibrary(commands.browseReaderFolder)
+export const removeReaderFolder = (folder: string) =>
+  receiveLibrary(() => commands.removeReaderFolder(folder))
 export const refreshReaderLibrary = () => receiveLibrary(commands.refreshReaderLibrary)
 
 export async function openReaderBook(book: ReaderBook) {
