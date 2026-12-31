@@ -98,7 +98,6 @@ describe('reader image lifetime', () => {
     const active = session('reading', 2)
     const { result, unmount } = renderHook(() => useReaderImages(active, 0))
     await waitFor(() => expect(result.current.images[0]).toBe('blob:reader-1'))
-    act(() => result.current.recordDimensions(0, 800, 1200))
     await waitFor(() => expect(commands.getReaderPage).toHaveBeenCalledWith('reading', 1))
     unmount()
     expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:reader-1')
@@ -109,22 +108,18 @@ describe('reader image lifetime', () => {
     expect(URL.createObjectURL).toHaveBeenCalledOnce()
   })
 
-  it('bounds prefetch around the visible page instead of decoding the whole chapter', async () => {
+  it('holds the pages around the visible one, whatever their size, and not the chapter', async () => {
     const active = session('long-chapter', 80)
     const { result, rerender } = renderHook(({ page }) => useReaderImages(active, page), {
       initialProps: { page: 0 },
     })
-    await waitFor(() => expect(Object.keys(result.current.images)).toEqual(['0']))
-    expect(vi.mocked(commands.getReaderPage).mock.calls.map((call) => call[1])).toEqual([0])
-    act(() => result.current.recordDimensions(0, 800, 1200))
-    await waitFor(() => expect(Object.keys(result.current.images)).toEqual(['0', '1', '2', '3']))
-    rerender({ page: 10 })
-    await waitFor(() => expect(Object.keys(result.current.images)).toEqual(['10']))
-    act(() => result.current.recordDimensions(10, 8000, 8000))
-    expect(vi.mocked(commands.getReaderPage).mock.calls.map((call) => call[1])).toEqual([
-      0, 1, 2, 3, 10,
-    ])
-    expect(URL.revokeObjectURL).toHaveBeenCalledTimes(4)
+    const held = () => Object.keys(result.current.images).map(Number)
+    await waitFor(() => expect(held()).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8]))
+    rerender({ page: 20 })
+    await waitFor(() => expect(held()).toEqual([17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28]))
+    // The page being read is asked for before those around it.
+    expect(vi.mocked(commands.getReaderPage).mock.calls[9][1]).toBe(20)
+    expect(URL.revokeObjectURL).toHaveBeenCalledTimes(9)
   })
 })
 
