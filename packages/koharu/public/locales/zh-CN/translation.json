@@ -148,7 +148,9 @@
     "noReadableArchives": "No readable CBZ archives in this folder.",
     "addCount_one": "Add {{count}} chapter",
     "addCount_other": "Add {{count}} chapters",
-    "cloudContextHint": "Hosted Batch translations can run in parallel; each page is translated independently without previous-page conversation history."
+    "cloudContextHint": "Hosted Batch translations can run in parallel; each page is translated independently without previous-page conversation history.",
+    "translateLast": "最后翻译",
+    "translateLastHint": "先完成章节的其他所有步骤，再单独加载翻译模型，从而可以使用更大的本地模型。请在设置中选择模型。"
   },
   "canvas": {
     "empty": "请选择页面以开始。",

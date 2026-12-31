@@ -148,7 +148,9 @@
     "noReadableArchives": "Thư mục này không có tệp CBZ nào đọc được.",
     "addCount_one": "Thêm {{count}} chương",
     "addCount_other": "Thêm {{count}} chương",
-    "cloudContextHint": "Khi dùng mô hình trực tuyến, dịch hàng loạt có thể chạy song song; mỗi trang được dịch riêng, không kèm lịch sử của các trang trước."
+    "cloudContextHint": "Khi dùng mô hình trực tuyến, dịch hàng loạt có thể chạy song song; mỗi trang được dịch riêng, không kèm lịch sử của các trang trước.",
+    "translateLast": "Dịch sau cùng",
+    "translateLastHint": "Hoàn tất mọi bước khác của chương trước, rồi chỉ tải mô hình dịch, nhờ đó dùng được mô hình cục bộ lớn hơn. Chọn mô hình trong Cài đặt."
   },
   "canvas": {
     "empty": "Chọn một trang để bắt đầu.",

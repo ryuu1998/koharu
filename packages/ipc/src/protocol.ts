@@ -163,6 +163,11 @@ export type BatchRequest = {
   id: string
   chapters: BatchEntry[]
   jpeg_quality: number
+  /**
+   *  Whether a chapter is translated only after its other stages, with no
+   *  other model loaded, so a larger local one fits.
+   */
+  translate_last: boolean
 }
 
 export type BatchSource = {

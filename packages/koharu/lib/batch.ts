@@ -58,6 +58,7 @@ interface BatchStore {
   cardLayout: 'overlay' | 'caption'
   sortBy: BatchSort
   sortDescending: boolean
+  translateLast: boolean
   exported: Record<string, string>
   running: boolean
   stopping: boolean
@@ -78,6 +79,7 @@ interface BatchStore {
   setCardSize: (size: number) => void
   toggleCardLayout: () => void
   setSort: (sortBy: BatchSort) => void
+  setTranslateLast: (translateLast: boolean) => void
 }
 
 export const useBatchStore = create<BatchStore>()(
@@ -93,6 +95,7 @@ export const useBatchStore = create<BatchStore>()(
       cardLayout: 'overlay',
       sortBy: 'added',
       sortDescending: true,
+      translateLast: false,
       exported: {},
       running: false,
       stopping: false,
@@ -200,14 +203,16 @@ export const useBatchStore = create<BatchStore>()(
           sortBy,
           sortDescending: state.sortBy === sortBy ? !state.sortDescending : true,
         })),
+      setTranslateLast: (translateLast) => set({ translateLast }),
     }),
     {
       name: 'koharu-batch-view',
-      partialize: ({ cardSize, cardLayout, sortBy, sortDescending }) => ({
+      partialize: ({ cardSize, cardLayout, sortBy, sortDescending, translateLast }) => ({
         cardSize,
         cardLayout,
         sortBy,
         sortDescending,
+        translateLast,
       }),
     },
   ),
@@ -315,6 +320,7 @@ export async function startBatch(): Promise<void> {
           replacement: state.exported[path] ?? null,
         })),
         jpeg_quality: 95,
+        translate_last: state.translateLast,
       },
       events,
     )
