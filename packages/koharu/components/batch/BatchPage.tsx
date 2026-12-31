@@ -3,23 +3,24 @@
 import './batch.css'
 import {
   ArrowLeft,
-  Check,
-  Download,
-  FileArchive,
-  FolderOpen,
+  ArrowRight,
+  FolderInput,
+  FolderOutput,
+  Images,
   LoaderCircle,
-  Settings,
   Pause,
   Play,
-  Upload,
-  TriangleAlert,
+  Settings,
+  Square,
+  type LucideIcon,
 } from 'lucide-react'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { BatchCard } from '@/components/batch/BatchCard'
 import { BatchImportDialog } from '@/components/batch/BatchImportDialog'
 import { BatchQueue } from '@/components/batch/BatchQueue'
-import { BatchViewControls } from '@/components/batch/BatchViewControls'
+import { BatchSelectAll, BatchViewControls } from '@/components/batch/BatchViewControls'
 import {
   addBatchSource,
   pauseBatch,
@@ -29,11 +30,50 @@ import {
   stopBatch,
   useBatchStore,
 } from '@/lib/batch'
+import { moveCardFocus } from '@/lib/cardGrid'
 import { useKoharuStore } from '@/lib/store'
 import { commands, type BatchSource } from '@koharu/ipc/protocol'
 import { Button } from '@koharu/ui/components/button'
+import { Progress } from '@koharu/ui/components/progress'
 import { Switch } from '@koharu/ui/components/switch'
-import { cn } from '@koharu/ui/lib/utils'
+
+const folderName = (path: string) => path.split(/[\\/]/).filter(Boolean).pop()
+
+function FolderButton({
+  icon: Icon,
+  label,
+  path,
+  busy,
+  ...props
+}: {
+  icon: LucideIcon
+  label: string
+  path: string | null | undefined
+  busy: boolean
+} & Pick<React.ComponentProps<typeof Button>, 'aria-label' | 'disabled' | 'onClick'>) {
+  return (
+    <Button
+      variant='outline'
+      className='h-11 max-w-[260px] min-w-0 justify-start gap-2.5 px-3'
+      title={label + (path ? '\n' + path : '')}
+      {...props}
+    >
+      {busy ? (
+        <LoaderCircle className='size-[18px] animate-spin' />
+      ) : (
+        <Icon className='size-[18px]' />
+      )}
+      <span className='min-w-0 text-start leading-tight'>
+        <span
+          className={path ? 'block text-[11px] font-normal text-muted-foreground' : 'text-[13px]'}
+        >
+          {label}
+        </span>
+        {path && <span className='block truncate text-[13px]'>{folderName(path)}</span>}
+      </span>
+    </Button>
+  )
+}
 
 export function BatchPage() {
   const { t } = useTranslation()
@@ -48,20 +88,21 @@ export function BatchPage() {
   const stopping = useBatchStore((s) => s.stopping)
   const pauseState = useBatchStore((s) => s.pauseState)
   const cardSize = useBatchStore((s) => s.cardSize)
-  const cardLayout = useBatchStore((s) => s.cardLayout)
   const sortBy = useBatchStore((s) => s.sortBy)
   const sortDescending = useBatchStore((s) => s.sortDescending)
   const translateLast = useBatchStore((s) => s.translateLast)
   const setTranslateLast = useBatchStore((s) => s.setTranslateLast)
   const statuses = useBatchStore((s) => s.statuses)
   const report = useBatchStore((s) => s.report)
+  const completed = useBatchStore((s) => s.completedChapters)
+  const total = useBatchStore((s) => s.totalChapters)
+  const lastPicked = useRef<string | null>(null)
   const setBatchOpen = useKoharuStore((s) => s.setBatchOpen)
   const setSettingsOpen = useKoharuStore((s) => s.setSettingsOpen)
   const [pendingImport, setPendingImport] = useState<{
     source: BatchSource
     runId: string | null
   } | null>(null)
-  const queue = useBatchStore((s) => s.queue)
   const [busy, setBusy] = useState<'source' | 'output' | null>(null)
   const chapters = sortBatchChapters(source?.chapters ?? [], sortBy, sortDescending, {
     statuses,
@@ -105,50 +146,84 @@ export function BatchPage() {
     }
   }
 
+  /** Shift takes every chapter from the last one picked to this one, in the order shown. */
+  const pick = (path: string, checked: boolean, range: boolean) => {
+    const from = chapters.findIndex((chapter) => chapter.path === lastPicked.current)
+    const to = chapters.findIndex((chapter) => chapter.path === path)
+    const paths =
+      range && from >= 0
+        ? chapters
+            .slice(Math.min(from, to), Math.max(from, to) + 1)
+            .filter((chapter) => !chapter.error)
+            .map((chapter) => chapter.path)
+        : [path]
+    lastPicked.current = path
+    void select(
+      checked ? [...selected, ...paths] : selected.filter((entry) => !paths.includes(entry)),
+    ).catch(() => undefined)
+  }
+
   return (
     <main className='flex min-h-0 flex-1 flex-col overflow-hidden bg-[var(--surface-canvas)]'>
-      <header className='flex min-h-12 shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-border/70 px-4 py-2 sm:px-5'>
-        <div className='flex min-w-0 items-center gap-2'>
-          <Button
-            variant='ghost'
-            size='icon-sm'
-            aria-label={t('common.back')}
-            onClick={() => setBatchOpen(false)}
-            className='-ms-1 text-muted-foreground'
-          >
-            <ArrowLeft className='size-4' strokeWidth={1.75} />
-          </Button>
-          <h1 className='shrink-0 text-sm font-semibold'>{t('batch.tab')}</h1>
-          {source && (
-            <>
-              <span className='mx-1 hidden text-border min-[700px]:inline' aria-hidden='true'>
-                /
-              </span>
-              <span
-                className='hidden max-w-[28vw] truncate text-[11px] text-muted-foreground min-[700px]:inline'
-                title={source.path}
-              >
-                {source.path.split(/[\\/]/).filter(Boolean).pop()}
-              </span>
-            </>
-          )}
+      <header className='flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b border-border/70 px-5 py-3'>
+        <Button
+          variant='ghost'
+          size='icon'
+          aria-label={t('common.back')}
+          title={t('common.back')}
+          onClick={() => setBatchOpen(false)}
+          className='-ms-2'
+        >
+          <ArrowLeft />
+        </Button>
+        <h1 className='me-3 shrink-0 text-xl font-semibold tracking-tight'>{t('batch.tab')}</h1>
+        <div
+          className='flex min-w-0 items-center gap-2'
+          role='group'
+          aria-label={t('batch.folders')}
+        >
+          <FolderButton
+            icon={FolderInput}
+            label={t(source ? 'batch.addArchives' : 'batch.source')}
+            path={source?.path}
+            busy={busy === 'source'}
+            aria-label={t(source ? 'batch.addArchives' : 'batch.chooseSource')}
+            disabled={!!busy || stopping}
+            onClick={() => void browseSource().catch(() => undefined)}
+          />
+          <ArrowRight className='size-4 shrink-0 text-muted-foreground' aria-hidden='true' />
+          <FolderButton
+            icon={FolderOutput}
+            label={t('batch.output')}
+            path={output}
+            busy={busy === 'output'}
+            aria-label={t('batch.chooseOutput')}
+            disabled={!!busy || running || !source}
+            onClick={() => void browseOutput().catch(() => undefined)}
+          />
         </div>
+        <span className='flex-1' />
+        <Button
+          variant='ghost'
+          size='icon'
+          aria-label={t('menu.settings')}
+          title={t('menu.settings')}
+          disabled={running}
+          onClick={() => setSettingsOpen(true)}
+        >
+          <Settings />
+        </Button>
         {running ? (
-          <div className='flex items-center gap-2'>
+          <>
             <Button
               variant='outline'
-              size='sm'
-              className='gap-1.5 text-[11px]'
+              className='h-10 px-4'
               disabled={stopping || pauseState === 'pausing'}
               onClick={() =>
                 void (pauseState === 'paused' ? resumeBatch() : pauseBatch()).catch(() => undefined)
               }
             >
-              {pauseState === 'paused' ? (
-                <Play className='size-3.5' />
-              ) : (
-                <Pause className='size-3.5' />
-              )}
+              {pauseState === 'paused' ? <Play /> : <Pause />}
               {t(
                 pauseState === 'paused'
                   ? 'batch.resume'
@@ -159,21 +234,21 @@ export function BatchPage() {
             </Button>
             <Button
               variant='outline'
-              size='sm'
-              className='min-w-24 text-[11px]'
+              className='h-10 min-w-28 px-4'
               disabled={stopping}
               onClick={() => void stopBatch().catch(() => undefined)}
             >
+              <Square />
               {t(stopping ? 'batch.stopping' : 'activity.stop')}
             </Button>
-          </div>
+          </>
         ) : (
           <Button
-            size='sm'
-            className='px-3 text-[11px]'
+            className='h-10 px-5 text-sm font-semibold'
             disabled={!!busy || !selected.length || !output}
             onClick={() => void startBatch().catch(() => undefined)}
           >
+            <Play />
             {t(
               replacements === selected.length && replacements > 0
                 ? 'batch.retranslate'
@@ -183,71 +258,31 @@ export function BatchPage() {
           </Button>
         )}
       </header>
-      <div
-        className='flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b border-border/70 bg-[var(--surface-toolbar)] px-4 py-2 sm:px-5'
-        role='toolbar'
-        aria-label={t('batch.toolbar')}
-      >
-        <div className='flex items-center gap-0.5' role='group' aria-label={t('batch.folders')}>
-          <Button
-            variant='ghost'
-            size='sm'
-            aria-label={t(source ? 'batch.addArchives' : 'batch.chooseSource')}
-            title={t('batch.source') + (source ? '\n' + source.path : '')}
-            disabled={!!busy || stopping}
-            onClick={() => void browseSource().catch(() => undefined)}
-            className='gap-1.5 text-[11px] text-foreground/80'
-          >
-            {busy === 'source' ? (
-              <LoaderCircle className='size-4' strokeWidth={1.75} />
-            ) : (
-              <Download className='size-4' strokeWidth={1.75} />
-            )}
-            {t(source ? 'batch.addArchives' : 'batch.source')}
-          </Button>
-          <Button
-            variant='ghost'
-            size='sm'
-            aria-label={t('batch.chooseOutput')}
-            title={t('batch.output') + (output ? '\n' + output : '')}
-            disabled={!!busy || running || !source}
-            onClick={() => void browseOutput().catch(() => undefined)}
-            className='gap-1.5 text-[11px] text-foreground/80'
-          >
-            {busy === 'output' ? (
-              <LoaderCircle className='size-4' strokeWidth={1.75} />
-            ) : (
-              <Upload className='size-4' strokeWidth={1.75} />
-            )}
-            {t('batch.output')}
-          </Button>
-        </div>
-        <label
-          title={t('batch.translateLastHint')}
-          className='flex items-center gap-2 text-[11px] text-foreground/80'
-        >
-          <Switch
-            size='sm'
-            checked={translateLast}
-            disabled={running}
-            onCheckedChange={setTranslateLast}
+      {running && (
+        <div className='flex shrink-0 items-center gap-4 border-b border-border/70 bg-[var(--surface-panel)] px-5 py-2.5 text-[13px]'>
+          <span className='font-medium tabular-nums'>
+            {t('batch.chapterCount', { count: completed, total })}
+          </span>
+          <Progress
+            value={total ? (completed / total) * 100 : 0}
+            aria-label={t('batch.progress')}
+            className='flex-1 [&_[data-slot=progress-track]]:h-2'
           />
-          {t('batch.translateLast')}
-        </label>
-        <span className='flex-1' />
-        <BatchViewControls busy={!!busy} />
-        <Button
-          variant='ghost'
-          size='icon-sm'
-          aria-label={t('menu.settings')}
-          title={t('menu.settings')}
-          disabled={running}
-          onClick={() => setSettingsOpen(true)}
-          className='text-muted-foreground'
+        </div>
+      )}
+      {!running && report && (
+        <p
+          role='status'
+          className='shrink-0 border-b border-border/70 bg-[var(--surface-panel)] px-5 py-2.5 text-[13px]'
         >
-          <Settings className='size-4' strokeWidth={1.75} />
-        </Button>
-      </div>
+          {report.stopped && <span className='me-2 font-semibold'>{t('batch.stopped')}</span>}
+          {t('batch.summary', {
+            completed: report.completed,
+            skipped: report.skipped,
+            failed: report.failures.length,
+          })}
+        </p>
+      )}
       {pendingImport && output && (
         <BatchImportDialog
           source={pendingImport.source}
@@ -261,174 +296,70 @@ export function BatchPage() {
       )}
       <div className='flex min-h-0 flex-1 flex-col min-[800px]:flex-row'>
         <section className='flex min-h-0 min-w-0 flex-1 flex-col' aria-label={t('batch.chapters')}>
-          <div className='flex min-h-11 shrink-0 items-center justify-between gap-3 px-4 sm:px-5'>
-            <span className='text-[11px] text-muted-foreground tabular-nums'>
-              {t('batch.selected', { count: selected.length, total: chapters.length })}
+          {!!chapters.length && (
+            <div
+              className='flex shrink-0 flex-wrap items-center gap-x-2 gap-y-2 px-6 pt-4 pb-2 text-[13px]'
+              role='toolbar'
+              aria-label={t('batch.toolbar')}
+            >
+              <BatchSelectAll busy={!!busy} />
+              <span className='ms-2 text-muted-foreground tabular-nums'>
+                {t('batch.selected', { count: selected.length, total: chapters.length })}
+              </span>
               {!running && replacements > 0 && (
-                <span className='ms-3'>{t('batch.replacing', { count: replacements })}</span>
+                <span className='ms-2 text-primary'>
+                  {t('batch.replacing', { count: replacements })}
+                </span>
               )}
-            </span>
-          </div>
-          {!running && report && (
-            <p role='status' className='px-4 pb-3 text-[11px] text-muted-foreground sm:px-5'>
-              {report.stopped && <span className='me-2 font-medium'>{t('batch.stopped')}</span>}
-              {t('batch.summary', {
-                completed: report.completed,
-                skipped: report.skipped,
-                failed: report.failures.length,
-              })}
-            </p>
+              <span className='flex-1' />
+              <label
+                title={t('batch.translateLastHint')}
+                className='me-2 flex cursor-pointer items-center gap-2'
+              >
+                <Switch
+                  size='sm'
+                  checked={translateLast}
+                  disabled={running}
+                  onCheckedChange={setTranslateLast}
+                />
+                {t('batch.translateLast')}
+              </label>
+              <BatchViewControls />
+            </div>
           )}
-          <div className='min-h-0 flex-1 overflow-y-auto px-4 pb-5 sm:px-5'>
+          <div className='min-h-0 flex-1 overflow-y-auto px-6 pt-3 pb-8'>
             {!chapters.length ? (
-              <div className='grid h-full min-h-48 place-items-center'>
-                <div className='text-center'>
-                  <p className='text-[13px] font-medium'>
-                    {t(source ? 'batch.emptyFolder' : 'batch.emptyTitle')}
-                  </p>
-                  <Button
-                    variant='outline'
-                    size='sm'
-                    className='mt-3 gap-2 text-[11px]'
-                    disabled={!!busy}
-                    onClick={() => void browseSource().catch(() => undefined)}
-                  >
-                    <FolderOpen className='size-3.5' />
-                    {t('batch.chooseSource')}
-                  </Button>
-                </div>
+              <div className='flex h-full min-h-72 flex-col items-center justify-center gap-3 text-center'>
+                <Images className='size-10 text-muted-foreground' strokeWidth={1.5} />
+                <h2 className='text-lg font-semibold'>
+                  {t(source ? 'batch.emptyFolder' : 'batch.emptyTitle')}
+                </h2>
+                <p className='max-w-[36em] text-sm text-muted-foreground'>
+                  {t(source ? 'batch.emptyFolderHint' : 'batch.emptyHint')}
+                </p>
+                <Button
+                  className='mt-2 h-10 px-5'
+                  disabled={!!busy}
+                  onClick={() => void browseSource().catch(() => undefined)}
+                >
+                  <FolderInput />
+                  {t('batch.chooseSource')}
+                </Button>
               </div>
             ) : (
               <div
-                className='grid gap-x-3 gap-y-3'
-                style={{ gridTemplateColumns: `repeat(auto-fill, ${cardSize + 16}px)` }}
+                className='batch-grid'
+                style={{ gridTemplateColumns: `repeat(auto-fill, minmax(${cardSize}px, 1fr))` }}
+                onKeyDown={(event) => moveCardFocus(event, 'input:enabled')}
               >
-                {chapters.map((chapter) => {
-                  const done = !!exported[chapter.path]
-                  const status = statuses[chapter.path]
-                  const failed = !!chapter.error || status === 'failed'
-                  const caption = failed
-                    ? 'batch.failed'
-                    : status === 'running' || status === 'exporting'
-                      ? (`batch.${status}` as const)
-                      : done
-                        ? status === 'translated'
-                          ? 'batch.translated'
-                          : 'batch.alreadyTranslated'
-                        : status
-                          ? (`batch.${status}` as const)
-                          : 'batch.ready'
-                  return (
-                    <label
-                      key={chapter.path}
-                      className={cn(
-                        'group relative flex min-w-0 flex-col rounded-lg p-2',
-                        !busy && !chapter.error && 'cursor-pointer',
-                      )}
-                      title={[
-                        chapter.name,
-                        t(caption),
-                        t('batch.pages', { count: chapter.pages }),
-                        `${(chapter.size / 1048576).toFixed(1)} MB`,
-                      ].join(' · ')}
-                      style={{ width: cardSize + 16 }}
-                    >
-                      <span
-                        className='batch-chapter-cover relative grid shrink-0 place-items-center overflow-hidden rounded-lg bg-[var(--surface-well)]'
-                        style={{ width: cardSize, height: (cardSize * 4) / 3 }}
-                      >
-                        {chapter.thumbnail ? (
-                          <img
-                            src={chapter.thumbnail}
-                            alt=''
-                            loading='lazy'
-                            className='object-contain'
-                            style={{ width: cardSize, height: (cardSize * 4) / 3 }}
-                          />
-                        ) : (
-                          <FileArchive
-                            className='size-6 text-muted-foreground/35'
-                            strokeWidth={1.25}
-                          />
-                        )}
-                        {cardLayout === 'overlay' && (
-                          <>
-                            <span className='batch-chapter-scrim' aria-hidden='true' />
-                            <span className='batch-chapter-title' title={chapter.name}>
-                              <span className='line-clamp-2'>
-                                {chapter.name.replace(/\.cbz$/i, '')}
-                              </span>
-                            </span>
-                          </>
-                        )}
-                        {done && (
-                          <span
-                            className='batch-chapter-translated'
-                            title={t('batch.alreadyTranslated')}
-                          >
-                            <span
-                              className='size-1 shrink-0 rounded-full bg-[#7cdda0]'
-                              aria-hidden='true'
-                            />
-                            <span className='batch-chapter-translated-label truncate'>
-                              {t('batch.translated')}
-                            </span>
-                          </span>
-                        )}
-                        <span className='absolute top-[3px] right-[3px] grid size-6 place-items-center'>
-                          <input
-                            type='checkbox'
-                            checked={selected.includes(chapter.path)}
-                            disabled={
-                              !!busy ||
-                              stopping ||
-                              (running && queue.includes(chapter.path)) ||
-                              !!chapter.error
-                            }
-                            aria-label={chapter.name}
-                            className='peer sr-only'
-                            onChange={(event) =>
-                              void select(
-                                event.currentTarget.checked
-                                  ? [...selected, chapter.path]
-                                  : selected.filter((path) => path !== chapter.path),
-                              ).catch(() => undefined)
-                            }
-                          />
-                          {!chapter.error && (
-                            <span
-                              aria-hidden='true'
-                              className='grid size-[18px] place-items-center rounded-full border border-white/70 bg-black/40 text-primary-foreground backdrop-blur-md peer-checked:border-primary peer-checked:bg-primary peer-focus-visible:outline-2 peer-focus-visible:outline-offset-3 peer-focus-visible:outline-ring peer-disabled:opacity-50 [&>svg]:invisible peer-checked:[&>svg]:visible'
-                            >
-                              <Check className='size-3' strokeWidth={2.5} />
-                            </span>
-                          )}
-                        </span>
-                      </span>
-                      {cardLayout === 'caption' && (
-                        <span
-                          className='mt-2 h-8 px-0.5 text-[11px] leading-4 font-medium break-words'
-                          title={chapter.name}
-                        >
-                          <span className='line-clamp-2'>
-                            {chapter.name.replace(/\.cbz$/i, '')}
-                          </span>
-                        </span>
-                      )}
-                      <span className='mt-1.5 flex items-center gap-1.5 px-0.5 text-[10px] leading-4 text-muted-foreground tabular-nums'>
-                        {failed && (
-                          <TriangleAlert className='size-3 text-destructive' aria-hidden='true' />
-                        )}
-                        {t('batch.pages', { count: chapter.pages })}
-                      </span>
-                      {failed && !done && (
-                        <span className='sr-only' title={chapter.error ?? t(caption)}>
-                          {t(caption)}
-                        </span>
-                      )}
-                    </label>
-                  )
-                })}
+                {chapters.map((chapter) => (
+                  <BatchCard
+                    key={chapter.path}
+                    chapter={chapter}
+                    busy={!!busy}
+                    onSelect={(checked, range) => pick(chapter.path, checked, range)}
+                  />
+                ))}
               </div>
             )}
           </div>

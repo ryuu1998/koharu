@@ -14,6 +14,8 @@ import {
 } from '@koharu/ipc/protocol'
 
 type ChapterStatus = 'running' | 'exporting' | 'translated' | 'skipped' | 'failed' | 'stopped'
+/** The narrowest a chapter's card gets, in pixels. */
+export const CARD_SIZES = { min: 120, max: 360, step: 8 }
 export type BatchSort = 'added' | 'size' | 'pages' | 'status'
 
 const chapterNames = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
@@ -91,7 +93,7 @@ export const useBatchStore = create<BatchStore>()(
       selected: [],
       queue: [],
       runId: null,
-      cardSize: 96,
+      cardSize: 224,
       cardLayout: 'overlay',
       sortBy: 'added',
       sortDescending: true,
@@ -195,7 +197,7 @@ export const useBatchStore = create<BatchStore>()(
         })
       },
       setCardSize: (size) =>
-        set({ cardSize: Math.min(160, Math.max(64, Math.round(size / 8) * 8)) }),
+        set({ cardSize: Math.min(CARD_SIZES.max, Math.max(CARD_SIZES.min, size)) }),
       toggleCardLayout: () =>
         set((state) => ({ cardLayout: state.cardLayout === 'overlay' ? 'caption' : 'overlay' })),
       setSort: (sortBy) =>

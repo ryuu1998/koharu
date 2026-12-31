@@ -51,7 +51,7 @@ beforeEach(() => {
     selected: [],
     queue: [],
     runId: null,
-    cardSize: 96,
+    cardSize: 184,
     cardLayout: 'overlay',
     sortBy: 'added',
     sortDescending: true,
@@ -122,7 +122,7 @@ describe('batch chapter browser', () => {
       .spyOn(commands, 'processBatch')
       .mockResolvedValue({ completed: 1, skipped: 0, stopped: false, failures: [] })
     render(<BatchPage />)
-    const badge = screen.getByText('Translated')
+    const badge = screen.getByTitle('Already translated')
     expect(badge).toBeVisible()
     fireEvent.click(screen.getByRole('checkbox', { name: 'chapter1.cbz' }))
     expect(screen.getByRole('checkbox', { name: 'chapter1.cbz' })).toBeChecked()
@@ -259,7 +259,10 @@ describe('batch chapter browser', () => {
       exported: Object.fromEntries(paths.map((path) => [path, `output/${path}`])),
     })
     render(<BatchPage />)
-    expect(HTMLElement.prototype.scrollTo).toHaveBeenLastCalledWith({ top: 96, behavior: 'smooth' })
+    expect(HTMLElement.prototype.scrollTo).toHaveBeenLastCalledWith({
+      top: 128,
+      behavior: 'smooth',
+    })
     const queue = within(screen.getByRole('complementary', { name: 'Queue' }))
     expect(queue.getAllByText('Translated')).toHaveLength(3)
   })
@@ -394,7 +397,7 @@ describe('batch chapter browser', () => {
         key: 'ArrowRight',
       })
     })
-    expect(useBatchStore.getState().cardSize).toBe(104)
+    expect(useBatchStore.getState().cardSize).toBe(192)
     fireEvent.click(screen.getByRole('button', { name: 'Choose sorting' }))
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Page count' }))
     expect(useBatchStore.getState().sortBy).toBe('pages')
@@ -479,10 +482,7 @@ describe('batch chapter browser', () => {
     })
     const check = vi.spyOn(commands, 'getBatchExports').mockResolvedValue([])
     render(<BatchPage />)
-    expect(screen.getByText('Translated').closest('[title]')).toHaveAttribute(
-      'title',
-      'Already translated',
-    )
+    expect(screen.getByTitle('Already translated')).toHaveTextContent('Translated')
     expect(screen.getByRole('checkbox', { name: 'chapter1.cbz' })).toBeEnabled()
     expect(useBatchStore.getState().selected).toEqual([])
     await useBatchStore.getState().setOutput('D:\\Translated')
