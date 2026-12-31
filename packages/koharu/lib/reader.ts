@@ -1,6 +1,7 @@
 'use client'
 
 import { create } from 'zustand'
+import { persist } from 'zustand/middleware'
 
 import {
   commands,
@@ -33,6 +34,35 @@ export function sortReaderBooks(
     )
   })
 }
+
+/** The chapter before or after `book` in its own folder. */
+export function adjacentReaderBook(
+  books: readonly ReaderBook[],
+  book: ReaderBook,
+  forward: boolean,
+): ReaderBook | undefined {
+  const folder = ({ path }: ReaderBook) => path.replace(/[^\\/]*$/, '')
+  const siblings = sortReaderBooks(
+    books.filter((other) => !other.error && folder(other) === folder(book)),
+    'name',
+    false,
+  )
+  const index = siblings.findIndex((other) => other.id === book.id)
+  return index < 0 ? undefined : siblings[index + (forward ? 1 : -1)]
+}
+
+interface LibraryView {
+  cardSize: number
+  caption: boolean
+  sort: ReaderSort
+  descending: boolean
+}
+
+export const useLibraryView = create<LibraryView>()(
+  persist((): LibraryView => ({ cardSize: 224, caption: true, sort: 'name', descending: false }), {
+    name: 'koharu-library-view',
+  }),
+)
 
 interface ReaderState {
   library: ReaderLibrary | null
@@ -145,8 +175,9 @@ export async function openReaderBook(book: ReaderBook) {
       useReaderStore.setState({
         session,
         book: currentBook,
-        page: session.page,
-        offset: currentBook.progress?.offset ?? 0,
+        // A finished chapter is read again from its start.
+        page: currentBook.progress?.finished ? 0 : session.page,
+        offset: currentBook.progress?.finished ? 0 : (currentBook.progress?.offset ?? 0),
         opening: false,
       })
     })

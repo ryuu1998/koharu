@@ -488,7 +488,6 @@
     "markUnread": "Mark unread",
     "closeSettings": "Close reading settings",
     "reload": "Reload chapter",
-    "showControls": "Show reading controls",
     "filter": {
       "all": "All chapters",
       "reading": "Continue reading",
@@ -515,6 +514,32 @@
       "width": "Fit width",
       "height": "Fit height",
       "original": "Actual size"
+    },
+    "pageOf": "Página {{page}} de {{total}}",
+    "previousChapter": "Capítulo anterior",
+    "nextChapter": "Próximo capítulo",
+    "endOfChapter": "Fim do capítulo",
+    "lastChapter": "Este é o último capítulo da pasta.",
+    "backToLibrary": "Voltar à biblioteca",
+    "keyboard": "Teclado",
+    "mouse": "Mouse",
+    "keys": {
+      "turn": "Virar a página",
+      "advance": "Rolar e depois virar",
+      "ends": "Primeira ou última página",
+      "zoom": "Ampliar, reduzir ou redefinir",
+      "layout": "Layout da página",
+      "chapter": "Capítulo anterior ou próximo",
+      "fullscreen": "Tela cheia",
+      "controls": "Mostrar ou ocultar as barras",
+      "back": "Voltar à biblioteca"
+    },
+    "gestures": {
+      "click": "Clique em um lado da página para virá-la, ou no meio para mostrar as barras.",
+      "wheel": "Gire a roda para descer pela página e passar à próxima.",
+      "zoomWheel": "Segure Ctrl e gire a roda para ampliar onde você aponta.",
+      "doubleClick": "Clique duas vezes para ampliar ou reduzir.",
+      "drag": "Arraste para se mover por uma página ampliada."
     }
   },
   "menu": {

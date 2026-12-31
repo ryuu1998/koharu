@@ -488,7 +488,6 @@
     "markUnread": "Mark unread",
     "closeSettings": "Close reading settings",
     "reload": "Reload chapter",
-    "showControls": "Show reading controls",
     "filter": {
       "all": "All chapters",
       "reading": "Continue reading",
@@ -515,6 +514,32 @@
       "width": "Fit width",
       "height": "Fit height",
       "original": "Actual size"
+    },
+    "pageOf": "{{total}}페이지 중 {{page}}페이지",
+    "previousChapter": "이전 화",
+    "nextChapter": "다음 화",
+    "endOfChapter": "화의 끝",
+    "lastChapter": "이 폴더의 마지막 화입니다.",
+    "backToLibrary": "라이브러리로 돌아가기",
+    "keyboard": "키보드",
+    "mouse": "마우스",
+    "keys": {
+      "turn": "페이지 넘기기",
+      "advance": "스크롤한 뒤 넘기기",
+      "ends": "첫 페이지 또는 마지막 페이지",
+      "zoom": "확대, 축소 또는 초기화",
+      "layout": "페이지 레이아웃",
+      "chapter": "이전 화 또는 다음 화",
+      "fullscreen": "전체 화면",
+      "controls": "막대 표시 또는 숨기기",
+      "back": "라이브러리로 돌아가기"
+    },
+    "gestures": {
+      "click": "페이지 옆을 클릭하면 넘어가고, 가운데를 클릭하면 막대가 표시됩니다.",
+      "wheel": "휠을 굴리면 페이지 아래로 이동한 뒤 다음 페이지로 넘어갑니다.",
+      "zoomWheel": "Ctrl을 누른 채 휠을 굴리면 가리키는 곳이 확대됩니다.",
+      "doubleClick": "두 번 클릭하면 확대하거나 축소합니다.",
+      "drag": "확대한 페이지는 끌어서 움직입니다."
     }
   },
   "menu": {

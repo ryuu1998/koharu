@@ -488,7 +488,6 @@
     "markUnread": "Mark unread",
     "closeSettings": "Close reading settings",
     "reload": "Reload chapter",
-    "showControls": "Show reading controls",
     "filter": {
       "all": "All chapters",
       "reading": "Continue reading",
@@ -515,6 +514,32 @@
       "width": "Fit width",
       "height": "Fit height",
       "original": "Actual size"
+    },
+    "pageOf": "Page {{page}} of {{total}}",
+    "previousChapter": "Previous chapter",
+    "nextChapter": "Next chapter",
+    "endOfChapter": "End of chapter",
+    "lastChapter": "This is the last chapter in its folder.",
+    "backToLibrary": "Back to library",
+    "keyboard": "Keyboard",
+    "mouse": "Mouse",
+    "keys": {
+      "turn": "Turn the page",
+      "advance": "Scroll, then turn",
+      "ends": "First or last page",
+      "zoom": "Zoom in, out, or reset",
+      "layout": "Page layout",
+      "chapter": "Previous or next chapter",
+      "fullscreen": "Full screen",
+      "controls": "Show or hide the bars",
+      "back": "Back to library"
+    },
+    "gestures": {
+      "click": "Click a side of the page to turn it, or the middle to show the bars.",
+      "wheel": "Scroll the wheel to move down the page and on to the next.",
+      "zoomWheel": "Hold Ctrl and scroll to zoom where you point.",
+      "doubleClick": "Double-click to zoom in or out.",
+      "drag": "Drag to move around a zoomed page."
     }
   },
   "menu": {

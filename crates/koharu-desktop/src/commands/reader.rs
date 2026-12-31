@@ -171,13 +171,17 @@ struct CatalogBook {
     progress: Option<ReaderProgress>,
 }
 
+/// What the largest card shows sharply. A cover's name carries it, so covers kept at another size
+/// are made again.
+const COVER_SIZE: (u32, u32) = (576, 768);
+
 impl CatalogBook {
     fn cover(&self) -> Option<String> {
         let version = self.version.as_ref()?;
         let (seconds, nanos) = version.modified.unwrap_or_default();
         Some(format!(
-            "{}-{}-{seconds}-{nanos}.webp",
-            self.id, version.size
+            "{}-{}-{seconds}-{nanos}-{}.webp",
+            self.id, version.size, COVER_SIZE.1
         ))
     }
 }
@@ -489,7 +493,7 @@ impl ReaderState {
         let mut archive = zip::ZipArchive::new(file)?;
         let pages = index_pages(&mut archive)?;
         let image = decode_cover(read_entry(&mut archive, &pages[0])?)?
-            .thumbnail(288, 384)
+            .thumbnail(COVER_SIZE.0, COVER_SIZE.1)
             .to_rgba8();
         let bytes = webp::Encoder::from_rgba(image.as_raw(), image.width(), image.height())
             .encode(82.0)

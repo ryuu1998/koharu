@@ -8,6 +8,20 @@ import { useTranslation } from 'react-i18next'
 import { updateReaderSettings, useReaderStore } from '@/lib/reader'
 import type { ReaderSettings } from '@koharu/ipc/protocol'
 import { Button } from '@koharu/ui/components/button'
+import { Kbd } from '@koharu/ui/components/kbd'
+
+const shortcuts = [
+  ['turn', ['←', '→']],
+  ['advance', ['Space', '↓']],
+  ['ends', ['Home', 'End']],
+  ['zoom', ['+', '−', '0']],
+  ['layout', ['1', '2', '3']],
+  ['chapter', ['P', 'N']],
+  ['fullscreen', ['F']],
+  ['controls', ['M']],
+  ['back', ['Esc']],
+] as const
+const mouse = ['click', 'wheel', 'zoomWheel', 'doubleClick', 'drag'] as const
 
 type ChoiceGroup = 'layout' | 'direction' | 'fit'
 type ChoiceLabel = { [K in ChoiceGroup]: `library.${K}.${ReaderSettings[K]}` }[ChoiceGroup]
@@ -104,6 +118,29 @@ export function ReaderSettingsPanel({
               </div>
             </section>
             <p className='reader-setting-note'>{t('library.globalSettings')}</p>
+            <section>
+              <h3>{t('library.keyboard')}</h3>
+              <dl className='reader-shortcuts'>
+                {shortcuts.map(([action, keys]) => (
+                  <div key={action}>
+                    <dt>{t(`library.keys.${action}`)}</dt>
+                    <dd>
+                      {keys.map((key) => (
+                        <Kbd key={key}>{key}</Kbd>
+                      ))}
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+            </section>
+            <section>
+              <h3>{t('library.mouse')}</h3>
+              <ul className='reader-shortcuts'>
+                {mouse.map((action) => (
+                  <li key={action}>{t(`library.gestures.${action}`)}</li>
+                ))}
+              </ul>
+            </section>
           </div>
         </Dialog.Popup>
       </Dialog.Portal>
