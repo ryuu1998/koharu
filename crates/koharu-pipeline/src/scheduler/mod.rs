@@ -28,7 +28,10 @@ use crate::{
     Event, Outcome, PipelineConfig, RunId, Stage,
     event::Events,
     gpu::{Gpu, Key, Turn},
-    stages::{self, Failed, Inputs, Member, Task, translate::Conversations},
+    stages::{
+        self, Failed, Inputs, Member, Task,
+        translate::{self, Conversations},
+    },
 };
 
 /// Pages admitted and not yet written: one reading its input, one on the
@@ -314,6 +317,11 @@ impl Scheduler {
         let mut wanted: HashSet<Key> = stages::chosen(&self.config.read()).collect();
         for run in &self.runs {
             wanted.extend(stages::chosen(&run.config));
+            if run.independent
+                && let Some(key) = stages::key(Stage::Translate, &run.config)
+            {
+                wanted.insert(translate::apart(&key));
+            }
         }
         self.gpu
             .run(Turn::Upkeep, move |models| models.retain(&wanted));
@@ -321,7 +329,7 @@ impl Scheduler {
 
     /// The ready jobs not yet started, of runs that aren't paused. A project's
     /// translation isn't ready while another holds its conversation, nor an
-    /// independent run's while `HOSTED_PAGES` are out.
+    /// independent run's while as many as its model takes at once are out.
     fn ready(&self) -> Vec<Candidate> {
         self.runs
             .iter()
@@ -329,7 +337,13 @@ impl Scheduler {
             .filter(|(_, run)| run.paused.is_none())
             .flat_map(|(at, run)| {
                 let busy = match run.independent {
-                    true => run.running(|job| job.stage == Stage::Translate) >= HOSTED_PAGES,
+                    true => {
+                        let most = match stages::key(Stage::Translate, &run.config) {
+                            Some(_) => translate::PAGES,
+                            None => HOSTED_PAGES,
+                        };
+                        run.running(|job| job.stage == Stage::Translate) >= most
+                    }
                     false => self.conversations.busy(run.project),
                 };
                 run.graph.externals(Incoming).filter_map(move |job| {
@@ -357,16 +371,19 @@ impl Scheduler {
         loop {
             let ready = self.ready();
             // A stage with no model of Koharu's to load, a hosted
-            // translation, doesn't wait for the GPU, so it isn't counted
-            // among the pages in flight.
-            let hosted = ready
+            // translation, doesn't wait for the GPU, and an independent run's
+            // pages are counted by `ready`, so neither is counted among the
+            // pages in flight.
+            let uncounted = ready
                 .iter()
                 .filter(|candidate| {
-                    stages::key(candidate.stage, &self.runs[candidate.run].config).is_none()
+                    let run = &self.runs[candidate.run];
+                    candidate.stage == Stage::Translate
+                        && (run.independent || stages::key(candidate.stage, &run.config).is_none())
                 })
                 .min_by_key(|candidate| candidate.priority);
-            if let Some(&hosted) = hosted {
-                self.start(vec![hosted], None);
+            if let Some(&uncounted) = uncounted {
+                self.start(vec![uncounted], None);
                 continue;
             }
             let Some(&first) = ready.iter().min_by_key(|candidate| candidate.priority) else {
@@ -500,23 +517,28 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_independent_run_translates_six_pages_at_once() -> anyhow::Result<()> {
+    async fn an_independent_run_translates_as_many_pages_as_its_model_takes() -> anyhow::Result<()>
+    {
         let (_dir, mut scheduler) = translating(8)?;
         assert_eq!(scheduler.ready().len(), 8);
         let jobs: Vec<_> = scheduler.runs[0].graph.node_indices().collect();
-        for &job in &jobs[..6] {
+        for &job in &jobs[..translate::PAGES] {
             scheduler.runs[0].graph[job].running = true;
         }
         assert!(scheduler.ready().is_empty());
         scheduler.runs[0].graph.remove_node(jobs[0]);
-        assert_eq!(scheduler.ready().len(), 2);
+        assert_eq!(scheduler.ready().len(), 8 - translate::PAGES);
         Ok(())
     }
 
     #[tokio::test]
     async fn a_paused_run_answers_once_what_it_started_is_done() -> anyhow::Result<()> {
         let (_dir, mut scheduler) = translating(2)?;
-        let job = scheduler.runs[0].graph.node_indices().next().expect("a job");
+        let job = scheduler.runs[0]
+            .graph
+            .node_indices()
+            .next()
+            .expect("a job");
         scheduler.runs[0].graph[job].running = true;
         let (sender, mut resting) = oneshot::channel();
         scheduler.handle(Command::Pause(RunId(0), sender));

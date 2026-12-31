@@ -113,7 +113,7 @@ impl Conversation {
         let model = match &self.hosted {
             Some((reference, model)) if *reference == config.model => model.clone(),
             _ => {
-                let model = model::load(&config.model, config.vision).await?;
+                let model = model::hosted(&config.model).await?;
                 self.hosted = Some((config.model.clone(), model.clone()));
                 model
             }

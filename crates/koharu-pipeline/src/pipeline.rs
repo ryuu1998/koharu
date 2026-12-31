@@ -11,10 +11,9 @@ use parking_lot::{Mutex, RwLock};
 use tokio::sync::{broadcast, mpsc, oneshot};
 
 use crate::{
-    Error, Event, PipelineConfig, Request, Result, RunId, Stage,
+    Error, Event, PipelineConfig, Request, Result, RunId,
     event::Events,
     scheduler::{Command, Plan, Run, Scheduler},
-    stages,
 };
 
 /// Runs Koharu's models for the app, its canvas, and the agent alike: a
@@ -73,7 +72,6 @@ impl Pipeline {
             run: id,
             steps: plan.pages() * request.stages.len(),
         });
-        let independent = request.independent && stages::key(Stage::Translate, &config).is_none();
         let run = Run::new(
             id,
             session,
@@ -81,7 +79,7 @@ impl Pipeline {
             config,
             plan,
             &request.stages,
-            independent,
+            request.independent,
         );
         self.send(Command::Run(run));
         Ok(id)
@@ -171,7 +169,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::{Event, Outcome, Target};
+    use crate::{Event, Outcome, Stage, Target};
 
     /// A project of one blank page, with no scan, so detection loads no
     /// model, in a folder removed with it.

@@ -225,6 +225,11 @@ impl Models {
         }
     }
 
+    /// Unloads the model `key` names, if it's loaded.
+    pub(crate) fn remove(&mut self, key: &Key) {
+        self.loaded.remove(key);
+    }
+
     /// Empties libtorch's cache. It's left until a model has loaded on the
     /// device: before, the runtime hasn't loaded libtorch, as a project
     /// opening stops what isn't running.

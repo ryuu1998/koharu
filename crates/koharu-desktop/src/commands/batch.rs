@@ -520,13 +520,13 @@ impl Attempt<'_> {
             self.progress(work, &HashSet::new(), stage);
         }
         if !self.batch.translate_last {
-            return self.run(work, &left, stages, config, true).await;
+            return self.run(work, &left, stages, config).await;
         }
         let (last, first): (BTreeSet<_>, BTreeSet<_>) = stages
             .into_iter()
             .partition(|&stage| stage == Stage::Translate);
         if !first.is_empty() {
-            self.run(work, &left, first, config, true).await?;
+            self.run(work, &left, first, config).await?;
         }
         let ready: Vec<usize> = left
             .into_iter()
@@ -542,9 +542,7 @@ impl Attempt<'_> {
         // The translator has the device to itself, then leaves it to the next
         // chapter's detector.
         self.app.pipeline.unload_idle();
-        let result = self.run(work, &ready, last, config, false).await;
-        let project = work.chapter.session.lock().id();
-        self.app.pipeline.close(project);
+        let result = self.run(work, &ready, last, config).await;
         self.app.pipeline.unload_idle();
         result
     }
@@ -556,7 +554,6 @@ impl Attempt<'_> {
         pages: &[usize],
         stages: BTreeSet<Stage>,
         config: &PipelineConfig,
-        independent: bool,
     ) -> Result<()> {
         let mut active = HashSet::new();
         let id = {
@@ -567,7 +564,7 @@ impl Attempt<'_> {
                 Request {
                     target: Target::Pages(pages.iter().map(|&page| work.pages[page]).collect()),
                     stages,
-                    independent,
+                    independent: true,
                     config: Some(config.clone()),
                 },
             )?;
