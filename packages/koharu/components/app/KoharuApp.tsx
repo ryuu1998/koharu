@@ -5,6 +5,7 @@ import { useEffect } from 'react'
 import { TitleBar } from '@/components/app/TitleBar'
 import { Editor } from '@/components/editor/Editor'
 import { SettingsPage } from '@/components/preferences/SettingsPage'
+import { LibraryPage } from '@/components/reader/LibraryPage'
 import { StartView } from '@/components/start/StartView'
 import { useProject } from '@/lib/queries'
 import { useKoharuStore } from '@/lib/store'
@@ -16,8 +17,9 @@ export function KoharuApp() {
   const selectPages = useKoharuStore((state) => state.selectPages)
   const selectLayers = useKoharuStore((state) => state.selectLayers)
   const settingsOpen = useKoharuStore((state) => state.settingsOpen)
+  const libraryOpen = useKoharuStore((state) => state.libraryOpen)
   const activePage = project?.page
-  const editorOpen = project && !settingsOpen
+  const editorOpen = project && !settingsOpen && !libraryOpen
 
   useEffect(() => {
     if (selectedPages.length > 0) return
@@ -33,7 +35,15 @@ export function KoharuApp() {
       )}
     >
       <TitleBar />
-      {settingsOpen ? <SettingsPage /> : project ? <Editor /> : <StartView />}
+      {settingsOpen ? (
+        <SettingsPage />
+      ) : libraryOpen ? (
+        <LibraryPage />
+      ) : project ? (
+        <Editor />
+      ) : (
+        <StartView />
+      )}
     </div>
   )
 }

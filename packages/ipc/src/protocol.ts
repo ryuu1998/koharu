@@ -1152,6 +1152,63 @@ export type Raster = {
   offset?: Offset
 }
 
+export type ReaderBook = {
+  id: string
+  path: string
+  name: string
+  folder: string
+  pages: number
+  size: number
+  added_at: number
+  /**  Names the cover `get_reader_cover` answers, anew when the file changes. */
+  cover: string | null
+  error: string | null
+  progress: ReaderProgress | null
+}
+
+export type ReaderDirection = 'rtl' | 'ltr'
+
+export type ReaderFit = 'page' | 'width' | 'height' | 'original'
+
+export type ReaderFolderError = {
+  path: string
+  error: string
+}
+
+export type ReaderLayout = 'single' | 'spread' | 'webtoon'
+
+export type ReaderLibrary = {
+  folders: string[]
+  books: ReaderBook[]
+  settings: ReaderSettings
+  folder_errors: ReaderFolderError[]
+}
+
+export type ReaderPageInfo = {
+  name: string
+  mime: string
+}
+
+export type ReaderProgress = {
+  page: number
+  offset: number
+  finished: boolean
+}
+
+export type ReaderSession = {
+  id: string
+  name: string
+  pages: ReaderPageInfo[]
+  page: number
+}
+
+export type ReaderSettings = {
+  layout: ReaderLayout
+  direction: ReaderDirection
+  fit: ReaderFit
+  zoom: number
+}
+
 /**
  *  A chapter read into a project: the project, and how its pages read, as
  *  its extension said, which the interface keeps for the reader.
@@ -1685,6 +1742,47 @@ export const commands = {
   /** Opens the chapter at `url` as the open project, and loads its pages into it, which `chapter` tells how far it went with; says how it reads. */
   readChapter: (url: string) =>
     runner('read_chapter', (options) => invoke<Reading>('read_chapter', { url }, options)),
+  /** The library as last saved; `refresh_reader_library` scans its folders. */
+  getReaderLibrary: () =>
+    runner('get_reader_library', (options) =>
+      invoke<ReaderLibrary>('get_reader_library', {}, options),
+    ),
+  browseReaderFolder: () =>
+    runner('browse_reader_folder', (options) =>
+      invoke<ReaderLibrary | null>('browse_reader_folder', {}, options),
+    ),
+  removeReaderFolder: (folder: string) =>
+    runner('remove_reader_folder', (options) =>
+      invoke<ReaderLibrary>('remove_reader_folder', { folder }, options),
+    ),
+  refreshReaderLibrary: () =>
+    runner('refresh_reader_library', (options) =>
+      invoke<ReaderLibrary>('refresh_reader_library', {}, options),
+    ),
+  getReaderCover: (book: string) =>
+    runner('get_reader_cover', (options) =>
+      invoke<ArrayBuffer>('get_reader_cover', { book }, options),
+    ),
+  openReaderBook: (book: string) =>
+    runner('open_reader_book', (options) =>
+      invoke<ReaderSession>('open_reader_book', { book }, options),
+    ),
+  getReaderPage: (session: string, page: number) =>
+    runner('get_reader_page', (options) =>
+      invoke<ArrayBuffer>('get_reader_page', { session, page }, options),
+    ),
+  closeReaderBook: (session: string) =>
+    runner('close_reader_book', (options) =>
+      invoke<null>('close_reader_book', { session }, options),
+    ),
+  saveReaderSettings: (settings: ReaderSettings) =>
+    runner('save_reader_settings', (options) =>
+      invoke<ReaderSettings>('save_reader_settings', { settings }, options),
+    ),
+  saveReaderProgress: (book: string, page: number, offset: number, finished: boolean) =>
+    runner('save_reader_progress', (options) =>
+      invoke<null>('save_reader_progress', { book, page, offset, finished }, options),
+    ),
   listFonts: () =>
     runner('list_fonts', (options) => invoke<FontFamily[]>('list_fonts', {}, options)),
   /** `family`'s name set in it, as WebP. */

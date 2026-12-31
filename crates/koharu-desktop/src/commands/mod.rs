@@ -14,6 +14,7 @@ mod pages;
 mod preferences;
 mod processing;
 mod project;
+pub(super) mod reader;
 mod scene;
 
 use serde::Serialize;
@@ -97,6 +98,16 @@ pub fn handler() -> impl Fn(Invoke<CefRuntime>) -> bool + Send + Sync + 'static 
         gallery::sign_out_site,
         gallery::get_account,
         gallery::read_chapter,
+        reader::get_reader_library,
+        reader::browse_reader_folder,
+        reader::remove_reader_folder,
+        reader::refresh_reader_library,
+        reader::get_reader_cover,
+        reader::open_reader_book,
+        reader::get_reader_page,
+        reader::close_reader_book,
+        reader::save_reader_settings,
+        reader::save_reader_progress,
         fonts::list_fonts,
         fonts::get_font_preview,
         fonts::get_style_sample,
@@ -190,6 +201,16 @@ pub fn bindings(types: &mut Types) -> Vec<Function> {
         gallery::sign_out_site,
         gallery::get_account,
         gallery::read_chapter,
+        reader::get_reader_library,
+        reader::browse_reader_folder,
+        reader::remove_reader_folder,
+        reader::refresh_reader_library,
+        reader::get_reader_cover,
+        reader::open_reader_book,
+        reader::get_reader_page,
+        reader::close_reader_book,
+        reader::save_reader_settings,
+        reader::save_reader_progress,
         fonts::list_fonts,
         fonts::get_font_preview,
         fonts::get_style_sample,
