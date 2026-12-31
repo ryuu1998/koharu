@@ -121,7 +121,7 @@ async fn write(member: &Member, model: Recognizer, texts: Texts) -> anyhow::Resu
                     layer: block.into(),
                     // Each recognizer reads several languages and doesn't say
                     // which.
-                    patch: json!({"source": {"content": text, "language": "und"}}),
+                    patch: json!({"source": {"content": unlooped(&text), "language": "und"}}),
                 });
                 ops.push(Op::SetAttribute {
                     layer: block.into(),
@@ -133,6 +133,29 @@ async fn write(member: &Member, model: Recognizer, texts: Texts) -> anyhow::Resu
             Ok(ops)
         })
         .await
+}
+
+/// `text` with what a recognizer stuck in a loop repeated cut to three times:
+/// it can read one ル of a sound effect as hundreds, which a translator then
+/// never stops repeating. Up to 20 times in a row is taken as drawn out.
+fn unlooped(text: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let mut kept = String::with_capacity(text.len());
+    let mut at = 0;
+    while at < chars.len() {
+        let rest = &chars[at..];
+        let looped = (1..=8).find_map(|unit| {
+            let times = rest
+                .chunks_exact(unit)
+                .take_while(|chunk| *chunk == &rest[..unit])
+                .count();
+            (times > 20).then_some((unit, times))
+        });
+        let (keep, skip) = looped.map_or((1, 1), |(unit, times)| (unit * 3, unit * times));
+        kept.extend(&rest[..keep]);
+        at += skip;
+    }
+    kept
 }
 
 /// Each of the page's blocks the task works on, and the scan inside its
@@ -213,5 +236,19 @@ fn blank(crop: &mut RgbImage, rect: Rect, own: LayerId, masks: &[(LayerId, Rect,
         if others.get_pixel(x, y)[0] != 0 && mine.get_pixel(x, y)[0] == 0 {
             *pixel = Rgb(median);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::unlooped;
+
+    #[test]
+    fn only_an_endless_repeat_is_cut() {
+        let read = format!("ギュルビュ{}ッ", "ル".repeat(250));
+        assert_eq!(unlooped(&read), "ギュルビュルルルッ");
+        assert_eq!(unlooped(&"パン".repeat(60)), "パンパンパン");
+        let drawn_out = format!("あ{}っ!!", "ぁ".repeat(20));
+        assert_eq!(unlooped(&drawn_out), drawn_out);
     }
 }

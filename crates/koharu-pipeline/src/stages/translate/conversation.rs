@@ -6,7 +6,7 @@ use std::{collections::HashMap, sync::Arc, time::Duration};
 use icu_locale_core::LanguageIdentifier;
 use koharu_llm::rig::{
     completion::{Message, Reasoning, Usage},
-    driver::{DynModel, StallPolicy},
+    driver::{Deadline, DynModel},
     operation::Completion,
 };
 use koharu_scene::{PageId, Project, ProjectId};
@@ -14,10 +14,10 @@ use tokio::sync::{Mutex, OwnedMutexGuard};
 
 use super::{TranslatorConfig, model, turn};
 
-/// How long a hosted model may say nothing before its page fails: one that
-/// answers a page takes a few seconds, and one that went quiet held the last
-/// page of a chapter for minutes.
-pub(super) const SILENCE: StallPolicy = StallPolicy::new(Duration::from_secs(30));
+/// How long a hosted model may take over a page before the page fails: one
+/// takes a few seconds, and an answer that never ends held the last page of a
+/// chapter for minutes.
+pub(super) const LIMIT: Deadline = Deadline::total(Duration::from_secs(30));
 
 /// A user message of the history and the model's answer to it: an earlier
 /// page's texts that have a translation, and those translations as the project
@@ -104,8 +104,8 @@ pub(crate) struct Conversation {
 
 impl Conversation {
     /// The hosted model `config` names, connected for its first page, which
-    /// `SILENCE` cuts off unless it's a server of the user's own or was asked
-    /// to reason, as either can be quiet for longer and still answer.
+    /// `LIMIT` cuts off unless it's a server of the user's own or was asked to
+    /// reason, as either can take longer and still answer.
     pub(super) async fn hosted(
         &mut self,
         config: &TranslatorConfig,
@@ -122,7 +122,7 @@ impl Conversation {
         let reasons = !matches!(config.reasoning, None | Some(Reasoning::Off));
         Ok(match reasons || koharu_llm::own_server(vendor) {
             true => model,
-            false => model.layer(SILENCE),
+            false => model.layer(LIMIT),
         })
     }
 
